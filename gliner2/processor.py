@@ -155,10 +155,49 @@ class PreprocessedBatch:
         """
 
         def _cast(t):
+            if t.device == device and (
+                dtype is None or not (t.is_floating_point() or t.is_complex()) or t.dtype == dtype
+            ):
+                return t
             t = t.to(device)
             if dtype is not None and (t.is_floating_point() or t.is_complex()):
                 t = t.to(dtype)
             return t
+
+        # Fast path: if all tensors are already on target device and dtype,
+        # avoid allocating a new PreprocessedBatch wrapper.
+        target_dev = torch.device(device)
+        if target_dev.type == "cuda" and target_dev.index is None and torch.cuda.is_available():
+            target_dev = torch.device("cuda", torch.cuda.current_device())
+        if (
+            self.input_ids.device == target_dev
+            and self.targets is None
+            and (
+                dtype is None
+                or not (self.input_ids.is_floating_point() or self.input_ids.is_complex())
+            )
+        ):
+            device = target_dev
+            all_ready = True
+            for t in (
+                self.attention_mask,
+                self.text_word_indices,
+                self.text_word_mask,
+                self.query_marker_indices,
+                self.query_marker_mask,
+                self.query_group_index,
+                self.cls_marker_indices,
+                self.cls_marker_mask,
+                self.cls_group_index,
+            ):
+                if t is not None and (
+                    t.device != target_dev
+                    or (dtype is not None and (t.is_floating_point() or t.is_complex()) and t.dtype != dtype)
+                ):
+                    all_ready = False
+                    break
+            if all_ready:
+                return self
 
         return PreprocessedBatch(
             input_ids=_cast(self.input_ids),

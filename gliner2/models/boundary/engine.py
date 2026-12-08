@@ -15,8 +15,11 @@ from gliner2.inference.candidate_decoder import (
 )
 from gliner2.inference.overlap import resolve_overlaps
 from gliner2.inference.runtime import ExtractorRuntimeMixin
+from gliner2.models.boundary.encoding import BoundaryEncoding
+from gliner2.models.boundary.heads import BoundaryMarginals
 from gliner2.models.boundary.model import (
     BoundaryExtractorModel,
+    BoundaryHead,
     _group_scored_candidates,
 )
 from gliner2.models.base import QueryLayout
@@ -177,15 +180,56 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                 for specs in core["ext_specs"]
                 for spec in specs
             )
-            query_thresholds = self._query_thresholds(
-                core["ext_specs"], metadata_list, threshold,
-                core["query_states"].device,
+            query_thresholds = (
+                self._query_thresholds(
+                    core["ext_specs"], metadata_list, threshold,
+                    core["query_states"].device,
+                )
+                if self._has_query_threshold_overrides(
+                    core["ext_specs"], metadata_list
+                )
+                else float(threshold)
             )
-            out = self.boundary_head(
-                core["text_states"], core["text_mask"],
-                core["query_states"], core["query_mask"],
-                return_candidates=True,
+            routing = pack_record_routes(record_specs)
+            needs_candidate_states = bool(
+                getattr(self, "enable_records", False)
+                and any(bool(specs) for specs in record_specs)
             )
+            has_choice_fields = any(
+                any(
+                    fm.get("choices")
+                    for fm in meta.get("field_metadata", {}).values()
+                )
+                for meta in metadata_list
+            )
+            has_attributes = any(
+                bool(meta.get("entity_attribute_groups"))
+                for meta in metadata_list
+            )
+            needs_intermediates = (
+                (has_choice_fields or has_attributes)
+                and isinstance(self.boundary_head, BoundaryHead)
+                and "score_explicit_spans" not in self.boundary_head.__dict__
+            )
+            boundary_intermediates: Optional[Dict[str, Any]] = (
+                {} if needs_intermediates else None
+            )
+            if isinstance(self.boundary_head, BoundaryHead):
+                out = self.boundary_head(
+                    core["text_states"], core["text_mask"],
+                    core["query_states"], core["query_mask"],
+                    return_candidates=True,
+                    need_candidate_states=needs_candidate_states,
+                    intermediates_out=boundary_intermediates,
+                )
+                if boundary_intermediates:
+                    core["_boundary_intermediates"] = boundary_intermediates
+            else:
+                out = self.boundary_head(
+                    core["text_states"], core["text_mask"],
+                    core["query_states"], core["query_mask"],
+                    return_candidates=True,
+                )
             candidates = out.candidates
             record_candidates = candidates
             if needs_grouped_candidates:
@@ -203,7 +247,6 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
             if needs_null_probs and out.null_logits is not None:
                 null_probs = torch.sigmoid(out.null_logits).float().cpu()
 
-            routing = pack_record_routes(record_specs)
             if (
                 getattr(self, "enable_records", False)
                 and self.boundary_settings.candidate_pool == "shared"
@@ -220,6 +263,20 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                         float(threshold),
                         self.boundary_settings.record_temperature,
                     )
+                )
+
+            if has_choice_fields and needs_intermediates:
+                self._precompute_choice_probabilities(
+                    batch, core, metadata_list, record_specs, record_names_by_sample
+                )
+            if (
+                has_attributes
+                and needs_intermediates
+                and grouped_candidates is not None
+                and len(batch) > 1
+            ):
+                self._precompute_entity_attribute_logits(
+                    batch, core, metadata_list, grouped_candidates, null_probs
                 )
 
         classification_records = [[] for _ in range(len(batch))]
@@ -350,6 +407,33 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         return results
 
     @staticmethod
+    def _has_query_threshold_overrides(
+        specs_by_sample: List[List[Dict[str, Any]]],
+        metadata_list: List[Dict[str, Any]],
+    ) -> bool:
+        """Return True iff any query has a schema-level threshold override."""
+        for sample_index, specs in enumerate(specs_by_sample):
+            metadata = metadata_list[sample_index]
+            ent_meta = metadata.get("entity_metadata")
+            fld_meta = metadata.get("field_metadata")
+            if not ent_meta and not fld_meta:
+                continue
+            for spec in specs:
+                task_type = spec["task_type"]
+                if task_type == "entities" and ent_meta:
+                    if ent_meta.get(spec["field_name"], {}).get("threshold") is not None:
+                        return True
+                elif task_type == "json_structures" and fld_meta:
+                    if (
+                        fld_meta.get(
+                            f'{spec["task_name"]}.{spec["field_name"]}', {}
+                        ).get("threshold")
+                        is not None
+                    ):
+                        return True
+        return False
+
+    @staticmethod
     def _query_thresholds(
         specs_by_sample: List[List[Dict[str, Any]]],
         metadata_list: List[Dict[str, Any]],
@@ -358,32 +442,29 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
     ) -> torch.Tensor:
         """Build per-query extraction thresholds from schema metadata."""
         max_queries = max((len(specs) for specs in specs_by_sample), default=0)
-        values = torch.full(
-            (len(specs_by_sample), max_queries),
-            float(default),
-            dtype=torch.float32,
-            device=device,
-        )
+        default_f = float(default)
+        rows = [[default_f] * max_queries for _ in range(len(specs_by_sample))]
         for sample_index, specs in enumerate(specs_by_sample):
             metadata = metadata_list[sample_index]
+            ent_meta = metadata.get("entity_metadata", {})
+            fld_meta = metadata.get("field_metadata", {})
+            row = rows[sample_index]
             for query_id, spec in enumerate(specs):
                 configured = None
                 if spec["task_type"] == "entities":
-                    configured = metadata.get("entity_metadata", {}).get(
+                    configured = ent_meta.get(
                         spec["field_name"], {}
                     ).get("threshold")
                 elif spec["task_type"] == "json_structures":
-                    configured = metadata.get("field_metadata", {}).get(
+                    configured = fld_meta.get(
                         f'{spec["task_name"]}.{spec["field_name"]}', {}
                     ).get("threshold")
                 if configured is not None:
-                    values[sample_index, query_id] = float(configured)
-        return values
+                    row[query_id] = float(configured)
+        return torch.tensor(rows, dtype=torch.float32, device=device)
 
-    def _decode_entities(
+    def _decode_entity_items(
         self,
-        sample_index: int,
-        core: Dict[str, Any],
         specs: List[Dict[str, Any]],
         grouped_candidates: List[List[Tuple[float, int, int]]],
         metadata: Dict[str, Any],
@@ -394,10 +475,11 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         end_map,
         text: str,
         text_len: int,
-        include_confidence: bool,
-        include_spans: bool,
-    ) -> "OrderedDict[str, Any]":
-        """Decode content entities while honoring schema-level metadata."""
+    ) -> Tuple[
+        "OrderedDict[str, List[Dict[str, Any]]]",
+        Dict[str, str],
+        Dict[int, Tuple[int, int]],
+    ]:
         attribute_labels = metadata.get("entity_attribute_labels", set())
         by_name = {
             spec["field_name"]: (query_id, spec)
@@ -458,6 +540,219 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                 items.append(item)
                 token_coordinates[id(item)] = (start, end)
             decoded[name] = items
+        return decoded, dtypes, token_coordinates
+
+    def _precompute_entity_attribute_logits(
+        self,
+        batch,
+        core: Dict[str, Any],
+        metadata_list: List[Dict[str, Any]],
+        grouped_candidates: List[List[List[Tuple[float, int, int]]]],
+        null_probs: Optional[torch.Tensor],
+    ) -> None:
+        """Batch entity-attribute explicit-span scoring across all samples into one GPU call."""
+        decoded_cache: Dict[int, Tuple[Any, Any, Any]] = {}
+        requests: List[Tuple[int, List[Tuple[str, int]], List[Tuple[int, int]]]] = []
+
+        for sample_index in range(len(batch)):
+            metadata = metadata_list[sample_index]
+            groups = metadata.get("entity_attribute_groups")
+            if not groups:
+                continue
+            specs = core["ext_specs"][sample_index]
+            overlap_policy = self._resolved_overlap_policy(
+                metadata.get("_overlap_policy")
+            )
+            offset = core["word_offsets"][sample_index]
+            start_map = batch.start_mappings[sample_index]
+            end_map = batch.end_mappings[sample_index]
+            text = batch.original_texts[sample_index]
+            text_len = len(start_map)
+            decoded, dtypes, token_coordinates = self._decode_entity_items(
+                specs,
+                grouped_candidates[sample_index],
+                metadata,
+                null_probs[sample_index] if null_probs is not None else None,
+                overlap_policy,
+                offset,
+                start_map,
+                end_map,
+                text,
+                text_len,
+            )
+            decoded_cache[sample_index] = (decoded, dtypes, token_coordinates)
+
+            prompt_labels = metadata.get("entity_attribute_prompt_labels", {})
+            query_by_name = {
+                spec["field_name"]: query_id
+                for query_id, spec in enumerate(specs)
+                if spec["task_type"] == "entities"
+            }
+            attribute_rows: List[Tuple[str, int]] = []
+            for group in groups.values():
+                for label in group.labels:
+                    prompt = prompt_labels.get(label, label)
+                    query_id = query_by_name.get(prompt)
+                    if query_id is not None:
+                        attribute_rows.append((label, query_id))
+            attribute_rows = list(dict.fromkeys(attribute_rows))
+            if not attribute_rows:
+                continue
+            unique_pairs = list(
+                dict.fromkeys(
+                    token_coordinates[id(item)]
+                    for items in decoded.values()
+                    for item in items
+                )
+            )
+            if not unique_pairs:
+                continue
+            requests.append((sample_index, attribute_rows, unique_pairs))
+
+        core["_decoded_entities"] = decoded_cache
+        if not requests:
+            return
+
+        device = core["query_states"].device
+        num_req = len(requests)
+        max_q = max(len(r[1]) for r in requests)
+        max_c = max(len(r[2]) for r in requests)
+        sample_ids_list = [r[0] for r in requests]
+        is_identity = (
+            num_req == len(batch)
+            and all(sid == idx for idx, sid in enumerate(sample_ids_list))
+        )
+        sample_ids = torch.tensor(sample_ids_list, dtype=torch.long, device=device)
+
+        q_rows = []
+        q_mask_rows = []
+        pair_rows = []
+        c_mask_rows = []
+        for _, attr_rows, uniq_pairs in requests:
+            q_ids = [qid for _, qid in attr_rows]
+            q_pad = max_q - len(q_ids)
+            q_rows.append(q_ids + [0] * q_pad)
+            q_mask_rows.append([True] * len(q_ids) + [False] * q_pad)
+
+            pairs = [[s, e] for s, e in uniq_pairs]
+            c_pad = max_c - len(pairs)
+            pair_rows.append(pairs + [[0, 0]] * c_pad)
+            c_mask_rows.append([True] * len(pairs) + [False] * c_pad)
+
+        query_ids_2d = torch.tensor(q_rows, dtype=torch.long, device=device)
+        q_valid_2d = torch.tensor(q_mask_rows, dtype=torch.bool, device=device)
+        pair_tensor = torch.tensor(pair_rows, dtype=torch.long, device=device)
+        c_valid_2d = torch.tensor(c_mask_rows, dtype=torch.bool, device=device)
+
+        # Expanded along Q so stride(1) == 0 -> hits shared direct fast path
+        indices = pair_tensor.unsqueeze(1).expand(num_req, max_q, max_c, 2)
+        valid_mask = q_valid_2d.unsqueeze(-1) & c_valid_2d.unsqueeze(1)
+
+        s_col = sample_ids.unsqueeze(1)
+        req_text_states = (
+            core["text_states"]
+            if is_identity
+            else core["text_states"].index_select(0, sample_ids)
+        )
+        req_text_mask = (
+            core["text_mask"]
+            if is_identity
+            else core["text_mask"].index_select(0, sample_ids)
+        )
+        req_query_states = core["query_states"][s_col, query_ids_2d]
+        req_query_mask = core["query_mask"][s_col, query_ids_2d] & q_valid_2d
+
+        intermediates = core.get("_boundary_intermediates")
+        req_enc = None
+        req_marg = None
+        req_cp = None
+        if intermediates is not None:
+            enc = intermediates["encoding"]
+            marg = intermediates["marginals"]
+            cp = intermediates.get("content_prefix")
+            if is_identity:
+                req_enc = enc
+                req_cp = cp
+            else:
+                req_enc = BoundaryEncoding(
+                    states=enc.states.index_select(0, sample_ids),
+                    mask=enc.mask.index_select(0, sample_ids),
+                )
+                req_cp = (
+                    (
+                        cp[0].index_select(0, sample_ids),
+                        cp[1].index_select(0, sample_ids)
+                        if cp[1] is not None
+                        else None,
+                    )
+                    if cp is not None
+                    else None
+                )
+            req_marg = BoundaryMarginals(
+                start_logits=marg.start_logits[s_col, query_ids_2d],
+                end_logits=marg.end_logits[s_col, query_ids_2d],
+                inside_logits=marg.inside_logits[s_col, query_ids_2d],
+                inside_prefix=marg.inside_prefix[s_col, query_ids_2d],
+                inside_prefix_mean=marg.inside_prefix_mean[s_col, query_ids_2d],
+            )
+
+        logits = self.boundary_head.score_explicit_spans(
+            req_text_states,
+            req_text_mask,
+            req_query_states,
+            req_query_mask,
+            indices,
+            valid_mask=valid_mask,
+            encoding=req_enc,
+            marginals=req_marg,
+            content_prefix=req_cp,
+        )
+        logits_cpu = (
+            logits / self.boundary_settings.pair_temperature
+        ).float().cpu()
+        attr_cache: Dict[
+            Tuple[int, Tuple[Tuple[str, int], ...], Tuple[Tuple[int, int], ...]],
+            torch.Tensor,
+        ] = {}
+        for row_idx, (sample_index, attr_rows, uniq_pairs) in enumerate(requests):
+            key = (sample_index, tuple(attr_rows), tuple(uniq_pairs))
+            attr_cache[key] = logits_cpu[row_idx, :len(attr_rows), :len(uniq_pairs)]
+        core["_attr_logits"] = attr_cache
+
+    def _decode_entities(
+        self,
+        sample_index: int,
+        core: Dict[str, Any],
+        specs: List[Dict[str, Any]],
+        grouped_candidates: List[List[Tuple[float, int, int]]],
+        metadata: Dict[str, Any],
+        null_probabilities: Optional[torch.Tensor],
+        overlap_policy: str,
+        offset: int,
+        start_map,
+        end_map,
+        text: str,
+        text_len: int,
+        include_confidence: bool,
+        include_spans: bool,
+    ) -> "OrderedDict[str, Any]":
+        """Decode content entities while honoring schema-level metadata."""
+        cached_decoded = core.get("_decoded_entities", {}).get(sample_index)
+        if cached_decoded is not None:
+            decoded, dtypes, token_coordinates = cached_decoded
+        else:
+            decoded, dtypes, token_coordinates = self._decode_entity_items(
+                specs,
+                grouped_candidates,
+                metadata,
+                null_probabilities,
+                overlap_policy,
+                offset,
+                start_map,
+                end_map,
+                text,
+                text_len,
+            )
 
         self._attach_entity_attributes(
             sample_index,
@@ -569,34 +864,80 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         ))
         if not unique_pairs:
             return
-        device = core["query_states"].device
-        query_ids = torch.tensor(
-            [query_id for _, query_id in attribute_rows],
-            dtype=torch.long,
-            device=device,
-        )
-        pair_tensor = torch.tensor(
-            unique_pairs, dtype=torch.long, device=device
-        )
-        indices = pair_tensor.view(1, 1, len(unique_pairs), 2).expand(
-            1, len(attribute_rows), len(unique_pairs), 2
-        )
-        query_states = core["query_states"][
-            sample_index:sample_index + 1
-        ].index_select(1, query_ids)
-        query_mask = core["query_mask"][
-            sample_index:sample_index + 1
-        ].index_select(1, query_ids)
-        logits = self.boundary_head.score_explicit_spans(
-            core["text_states"][sample_index:sample_index + 1],
-            core["text_mask"][sample_index:sample_index + 1],
-            query_states,
-            query_mask,
-            indices,
-        )[0]
-        logits = (
-            logits / self.boundary_settings.pair_temperature
-        ).float().cpu()
+        cache_key = (sample_index, tuple(attribute_rows), tuple(unique_pairs))
+        cached_logits = core.get("_attr_logits", {}).get(cache_key)
+        if cached_logits is not None:
+            logits = cached_logits
+        else:
+            device = core["query_states"].device
+            query_ids = torch.tensor(
+                [query_id for _, query_id in attribute_rows],
+                dtype=torch.long,
+                device=device,
+            )
+            pair_tensor = torch.tensor(
+                unique_pairs, dtype=torch.long, device=device
+            )
+            indices = pair_tensor.view(1, 1, len(unique_pairs), 2).expand(
+                1, len(attribute_rows), len(unique_pairs), 2
+            )
+            query_states = core["query_states"][
+                sample_index:sample_index + 1
+            ].index_select(1, query_ids)
+            query_mask = core["query_mask"][
+                sample_index:sample_index + 1
+            ].index_select(1, query_ids)
+            intermediates = core.get("_boundary_intermediates")
+            if (
+                intermediates is not None
+                and "score_explicit_spans" not in self.boundary_head.__dict__
+            ):
+                enc = intermediates["encoding"]
+                marg = intermediates["marginals"]
+                cp = intermediates.get("content_prefix")
+                s_slice = slice(sample_index, sample_index + 1)
+                sub_enc = BoundaryEncoding(
+                    states=enc.states[s_slice],
+                    mask=enc.mask[s_slice],
+                )
+                sub_marg = BoundaryMarginals(
+                    start_logits=marg.start_logits[s_slice].index_select(1, query_ids),
+                    end_logits=marg.end_logits[s_slice].index_select(1, query_ids),
+                    inside_logits=marg.inside_logits[s_slice].index_select(1, query_ids),
+                    inside_prefix=marg.inside_prefix[s_slice].index_select(1, query_ids),
+                    inside_prefix_mean=marg.inside_prefix_mean[s_slice].index_select(
+                        1, query_ids
+                    ),
+                )
+                sub_cp = (
+                    (
+                        cp[0][s_slice],
+                        cp[1][s_slice] if cp[1] is not None else None,
+                    )
+                    if cp is not None
+                    else None
+                )
+                logits = self.boundary_head.score_explicit_spans(
+                    core["text_states"][s_slice],
+                    core["text_mask"][s_slice],
+                    query_states,
+                    query_mask,
+                    indices,
+                    encoding=sub_enc,
+                    marginals=sub_marg,
+                    content_prefix=sub_cp,
+                )[0]
+            else:
+                logits = self.boundary_head.score_explicit_spans(
+                    core["text_states"][sample_index:sample_index + 1],
+                    core["text_mask"][sample_index:sample_index + 1],
+                    query_states,
+                    query_mask,
+                    indices,
+                )[0]
+            logits = (
+                logits / self.boundary_settings.pair_temperature
+            ).float().cpu()
         row_by_label = {
             label: row for row, (label, _) in enumerate(attribute_rows)
         }
@@ -810,6 +1151,196 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
             )
         return True, assigned
 
+    def _resolve_present_choices(
+        self,
+        prefix_tokens: List[str],
+        choices,
+    ) -> List[Tuple[str, int]]:
+        present: List[Tuple[str, int]] = []
+        seen = set()
+        for choice in choices:
+            if choice in seen:
+                continue
+            seen.add(choice)
+            index = self._find_choice_idx(choice, prefix_tokens)
+            if index >= 0:
+                present.append((choice, index))
+        return present
+
+    def _precompute_choice_probabilities(
+        self,
+        batch,
+        core: Dict[str, Any],
+        metadata_list: List[Dict[str, Any]],
+        record_specs,
+        record_names_by_sample: List[set],
+    ) -> None:
+        """Batch all choice-field explicit-span scoring across the batch into one GPU pass."""
+        if "score_explicit_spans" in self.boundary_head.__dict__:
+            return
+        if not isinstance(self.boundary_head, BoundaryHead):
+            return
+        text_tokens = getattr(batch, "text_tokens", None)
+        if not text_tokens:
+            return
+
+        max_q = core["query_states"].shape[1]
+        requests: List[Tuple[int, int, Tuple[Tuple[str, int], ...]]] = []
+        seen_keys = set()
+
+        for sample_index in range(len(batch)):
+            if sample_index >= len(text_tokens):
+                continue
+            field_metadata_all = metadata_list[sample_index].get("field_metadata")
+            if not field_metadata_all:
+                continue
+            offset = core["word_offsets"][sample_index]
+            prefix_tokens = text_tokens[sample_index][:offset]
+            record_names = (
+                record_names_by_sample[sample_index]
+                if sample_index < len(record_names_by_sample)
+                else set()
+            )
+            # Legacy structure choice fields
+            for query_id, spec in enumerate(core["ext_specs"][sample_index]):
+                if (
+                    spec["task_type"] != "json_structures"
+                    or spec["task_name"] in record_names
+                    or query_id >= max_q
+                ):
+                    continue
+                choices = field_metadata_all.get(
+                    f'{spec["task_name"]}.{spec["field_name"]}', {}
+                ).get("choices")
+                if not choices:
+                    continue
+                present = tuple(
+                    self._resolve_present_choices(prefix_tokens, choices)
+                )
+                if not present:
+                    continue
+                key = (sample_index, query_id, present)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    requests.append(key)
+
+            # Record structure choice fields
+            if sample_index < len(record_specs) and record_specs[sample_index]:
+                for rspec in record_specs[sample_index].values():
+                    for fspec in rspec.fields:
+                        if fspec.query_id >= max_q:
+                            continue
+                        choices = field_metadata_all.get(
+                            f"{rspec.task_name}.{fspec.name}", {}
+                        ).get("choices")
+                        if not choices:
+                            continue
+                        present = tuple(
+                            self._resolve_present_choices(prefix_tokens, choices)
+                        )
+                        if not present:
+                            continue
+                        key = (sample_index, fspec.query_id, present)
+                        if key not in seen_keys:
+                            seen_keys.add(key)
+                            requests.append(key)
+
+        if not requests:
+            return
+
+        device = core["query_states"].device
+        num_req = len(requests)
+        max_c = max(len(present) for _, _, present in requests)
+        sample_ids_list = [r[0] for r in requests]
+        query_ids_list = [r[1] for r in requests]
+        is_identity = (
+            num_req == len(batch)
+            and all(sid == idx for idx, sid in enumerate(sample_ids_list))
+        )
+        sample_ids = torch.tensor(sample_ids_list, dtype=torch.long, device=device)
+        query_ids = torch.tensor(query_ids_list, dtype=torch.long, device=device)
+
+        idx_rows = []
+        mask_rows = []
+        for _, _, present in requests:
+            pairs = [[pos, pos + 1] for _, pos in present]
+            pad = max_c - len(pairs)
+            if pad:
+                pairs.extend([[0, 0]] * pad)
+            idx_rows.append([pairs])
+            mask_rows.append([[True] * len(present) + [False] * pad])
+
+        indices = torch.tensor(idx_rows, dtype=torch.long, device=device)
+        valid_mask = torch.tensor(mask_rows, dtype=torch.bool, device=device)
+
+        req_text_states = (
+            core["text_states"]
+            if is_identity
+            else core["text_states"].index_select(0, sample_ids)
+        )
+        req_text_mask = (
+            core["text_mask"]
+            if is_identity
+            else core["text_mask"].index_select(0, sample_ids)
+        )
+        req_query_states = core["query_states"][sample_ids, query_ids].unsqueeze(1)
+        req_query_mask = core["query_mask"][sample_ids, query_ids].unsqueeze(1)
+
+        intermediates = core.get("_boundary_intermediates")
+        req_enc = None
+        req_marg = None
+        req_cp = None
+        if intermediates is not None:
+            enc = intermediates["encoding"]
+            marg = intermediates["marginals"]
+            cp = intermediates.get("content_prefix")
+            if is_identity:
+                req_enc = enc
+                req_cp = cp
+            else:
+                req_enc = BoundaryEncoding(
+                    states=enc.states.index_select(0, sample_ids),
+                    mask=enc.mask.index_select(0, sample_ids),
+                )
+                req_cp = (
+                    (
+                        cp[0].index_select(0, sample_ids),
+                        cp[1].index_select(0, sample_ids)
+                        if cp[1] is not None
+                        else None,
+                    )
+                    if cp is not None
+                    else None
+                )
+            req_marg = BoundaryMarginals(
+                start_logits=marg.start_logits[sample_ids, query_ids].unsqueeze(1),
+                end_logits=marg.end_logits[sample_ids, query_ids].unsqueeze(1),
+                inside_logits=marg.inside_logits[sample_ids, query_ids].unsqueeze(1),
+                inside_prefix=marg.inside_prefix[sample_ids, query_ids].unsqueeze(1),
+                inside_prefix_mean=marg.inside_prefix_mean[
+                    sample_ids, query_ids
+                ].unsqueeze(1),
+            )
+
+        logits = self.boundary_head.score_explicit_spans(
+            req_text_states,
+            req_text_mask,
+            req_query_states,
+            req_query_mask,
+            indices,
+            valid_mask=valid_mask,
+            encoding=req_enc,
+            marginals=req_marg,
+            content_prefix=req_cp,
+        )[:, 0]
+        probs_cpu = torch.sigmoid(
+            logits / self.boundary_settings.pair_temperature
+        ).float().cpu()
+        cache: Dict[Tuple[int, int, Tuple[Tuple[str, int], ...]], torch.Tensor] = {}
+        for row_idx, key in enumerate(requests):
+            cache[key] = probs_cpu[row_idx, :len(key[2])]
+        core["_choice_probs"] = cache
+
     def _decode_choice_field(
         self,
         batch,
@@ -827,39 +1358,74 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
     ):
         """Score enum values at their schema-prefix positions."""
         prefix_tokens = batch.text_tokens[sample_index][:prefix_length]
-        present: List[Tuple[str, int]] = []
-        seen = set()
-        for choice in choices:
-            if choice in seen:
-                continue
-            seen.add(choice)
-            index = self._find_choice_idx(choice, prefix_tokens)
-            if index >= 0:
-                present.append((choice, index))
+        present = self._resolve_present_choices(prefix_tokens, choices)
         if not present:
             return [] if dtype == "list" else None
 
-        device = core["query_states"].device
-        choice_pairs = torch.tensor(
-            [(index, index + 1) for _, index in present],
-            dtype=torch.long,
-            device=device,
-        )
-        indices = choice_pairs.view(1, 1, len(present), 2)
-        logits = self.boundary_head.score_explicit_spans(
-            core["text_states"][sample_index:sample_index + 1],
-            core["text_mask"][sample_index:sample_index + 1],
-            core["query_states"][
-                sample_index:sample_index + 1, query_id:query_id + 1
-            ],
-            core["query_mask"][
-                sample_index:sample_index + 1, query_id:query_id + 1
-            ],
-            indices,
-        )[0, 0]
-        probabilities = torch.sigmoid(
-            logits / self.boundary_settings.pair_temperature
-        ).float().cpu()
+        cache_key = (sample_index, query_id, tuple(present))
+        probabilities = core.get("_choice_probs", {}).get(cache_key)
+        if probabilities is None:
+            device = core["query_states"].device
+            choice_pairs = torch.tensor(
+                [(index, index + 1) for _, index in present],
+                dtype=torch.long,
+                device=device,
+            )
+            indices = choice_pairs.view(1, 1, len(present), 2)
+            intermediates = core.get("_boundary_intermediates")
+            if (
+                intermediates is not None
+                and "score_explicit_spans" not in self.boundary_head.__dict__
+            ):
+                enc = intermediates["encoding"]
+                marg = intermediates["marginals"]
+                cp = intermediates.get("content_prefix")
+                s_slice = slice(sample_index, sample_index + 1)
+                q_slice = slice(query_id, query_id + 1)
+                sub_enc = BoundaryEncoding(
+                    states=enc.states[s_slice],
+                    mask=enc.mask[s_slice],
+                )
+                sub_marg = BoundaryMarginals(
+                    start_logits=marg.start_logits[s_slice, q_slice],
+                    end_logits=marg.end_logits[s_slice, q_slice],
+                    inside_logits=marg.inside_logits[s_slice, q_slice],
+                    inside_prefix=marg.inside_prefix[s_slice, q_slice],
+                    inside_prefix_mean=marg.inside_prefix_mean[s_slice, q_slice],
+                )
+                sub_cp = (
+                    (
+                        cp[0][s_slice],
+                        cp[1][s_slice] if cp[1] is not None else None,
+                    )
+                    if cp is not None
+                    else None
+                )
+                logits = self.boundary_head.score_explicit_spans(
+                    core["text_states"][s_slice],
+                    core["text_mask"][s_slice],
+                    core["query_states"][s_slice, q_slice],
+                    core["query_mask"][s_slice, q_slice],
+                    indices,
+                    encoding=sub_enc,
+                    marginals=sub_marg,
+                    content_prefix=sub_cp,
+                )[0, 0]
+            else:
+                logits = self.boundary_head.score_explicit_spans(
+                    core["text_states"][sample_index:sample_index + 1],
+                    core["text_mask"][sample_index:sample_index + 1],
+                    core["query_states"][
+                        sample_index:sample_index + 1, query_id:query_id + 1
+                    ],
+                    core["query_mask"][
+                        sample_index:sample_index + 1, query_id:query_id + 1
+                    ],
+                    indices,
+                )[0, 0]
+            probabilities = torch.sigmoid(
+                logits / self.boundary_settings.pair_temperature
+            ).float().cpu()
         if preferred_choices:
             probability_by_choice = {
                 choice: float(probabilities[index])

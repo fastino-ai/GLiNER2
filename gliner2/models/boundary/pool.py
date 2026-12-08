@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -169,13 +169,14 @@ class DocumentCandidatePool(nn.Module):
 
         start_all = self.start_projection(boundary_states)
         end_all = self.end_projection(boundary_states)
-        selected_start = gather_rows(start_all, pair_s)
-        selected_end = gather_rows(end_all, pair_e)
-        compat = (selected_start * selected_end).sum(-1) / math.sqrt(d)
+        s_top = gather_rows(start_all, starts)  # [B, ks, D]
+        e_top = gather_rows(end_all, ends)      # [B, ke, D]
+        compat = torch.bmm(s_top, e_top.transpose(1, 2)).reshape(b, -1) / math.sqrt(d)
+        us_top = union_start.gather(1, starts.clamp(0, n - 1))  # [B, ks]
+        ue_top = union_end.gather(1, ends.clamp(0, n - 1))      # [B, ke]
         union_pair_score = (
             compat
-            + union_start.gather(1, pair_s.clamp(0, n - 1))
-            + union_end.gather(1, pair_e.clamp(0, n - 1))
+            + (us_top.unsqueeze(2) + ue_top.unsqueeze(1)).reshape(b, -1)
         )
 
         # Reserve each active query's strongest pairs before global fill. The
@@ -185,11 +186,12 @@ class DocumentCandidatePool(nn.Module):
         quota_scores = union_pair_score.new_zeros((b, 0))
         quota_valid = pair_valid.new_zeros((b, 0))
         if quota:
-            s_idx = pair_s.clamp(0, start_logits.shape[2] - 1).unsqueeze(1).expand(b, q, -1)
-            e_idx = pair_e.clamp(0, end_logits.shape[2] - 1).unsqueeze(1).expand(b, q, -1)
+            s_top_idx = starts.clamp(0, start_logits.shape[2] - 1).unsqueeze(1).expand(b, q, ks)
+            e_top_idx = ends.clamp(0, end_logits.shape[2] - 1).unsqueeze(1).expand(b, q, ke)
+            q_s_logits = start_logits.gather(2, s_top_idx)  # [B, Q, ks]
+            q_e_logits = end_logits.gather(2, e_top_idx)    # [B, Q, ke]
             per_query = (
-                start_logits.gather(2, s_idx)
-                + end_logits.gather(2, e_idx)
+                (q_s_logits.unsqueeze(-1) + q_e_logits.unsqueeze(-2)).reshape(b, q, -1)
                 + compat.unsqueeze(1)
             )
             per_query_valid = pair_valid.unsqueeze(1) & query_mask.unsqueeze(-1)
@@ -199,6 +201,8 @@ class DocumentCandidatePool(nn.Module):
                 descending=True,
                 stable=True,
             )[..., :quota]
+            s_idx = pair_s.clamp(0, start_logits.shape[2] - 1).unsqueeze(1).expand(b, q, -1)
+            e_idx = pair_e.clamp(0, end_logits.shape[2] - 1).unsqueeze(1).expand(b, q, -1)
             quota_s = s_idx.gather(-1, ranked)
             quota_e = e_idx.gather(-1, ranked)
             quota_valid = per_query_valid.gather(-1, ranked).reshape(b, -1)
@@ -387,7 +391,11 @@ class OverlapBiasedCandidateAttention(nn.Module):
         self.dropout = nn.Dropout(dropout)
 
     def forward(
-        self, states: torch.Tensor, indices: torch.LongTensor, mask: torch.BoolTensor
+        self,
+        states: torch.Tensor,
+        indices: torch.LongTensor,
+        mask: torch.BoolTensor,
+        buckets: Optional[torch.LongTensor] = None,
     ) -> torch.Tensor:
         b, c, d = states.shape
         qkv = self.qkv(self.norm1(states)).reshape(
@@ -395,7 +403,8 @@ class OverlapBiasedCandidateAttention(nn.Module):
         ).permute(2, 0, 3, 1, 4)
         query, key, value = qkv.unbind(0)
         logits = torch.matmul(query, key.transpose(-1, -2)) / math.sqrt(self.head_dim)
-        buckets = classify_overlap_buckets(indices)
+        if buckets is None:
+            buckets = classify_overlap_buckets(indices)
         bias = self.relative_bias[buckets].permute(0, 3, 1, 2)
         logits = logits + bias
         logits = logits.masked_fill(~mask[:, None, None, :], MASK_LOGIT)
@@ -511,10 +520,16 @@ class SharedPoolScorer(nn.Module):
         text_states: torch.Tensor,
         text_mask: torch.BoolTensor,
         inside_prefix_mean: Optional[torch.Tensor] = None,
+        *,
+        content_prefix: Optional[Tuple[torch.Tensor, Optional[torch.Tensor]]] = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         starts, ends = pooled.indices[..., 0], pooled.indices[..., 1]
-        start_rep = gather_rows(self.start_projection(boundary_states), starts)
-        end_rep = gather_rows(self.end_projection(boundary_states), ends)
+        if starts.shape[1] < boundary_states.shape[1]:
+            start_rep = self.start_projection(gather_rows(boundary_states, starts))
+            end_rep = self.end_projection(gather_rows(boundary_states, ends))
+        else:
+            start_rep = gather_rows(self.start_projection(boundary_states), starts)
+            end_rep = gather_rows(self.end_projection(boundary_states), ends)
         # Integer-derived length features default to FP32. Match the learned
         # projections so ``model.half()``/BF16 inference cannot feed FP32
         # activations into reduced-precision Linear layers.
@@ -536,17 +551,21 @@ class SharedPoolScorer(nn.Module):
             + self.prior_projection(prior.unsqueeze(-1).to(feature_dtype))
         )
         if self.content_pooler is not None:
-            mean_prefix, lse_prefix = self.content_pooler.build_prefix(
-                text_states, text_mask
-            )
+            if content_prefix is None:
+                content_prefix = self.content_pooler.build_prefix(
+                    text_states, text_mask
+                )
+            mean_prefix, lse_prefix = content_prefix
             content = self.content_pooler.pool(
                 mean_prefix, lse_prefix, starts, ends, candidate.dtype
             )
             candidate = candidate + self.content_projection(content)
         candidate = self.candidate_norm(candidate)
         candidate = candidate * pooled.mask.unsqueeze(-1).to(candidate.dtype)
-        for layer in self.candidate_layers:
-            candidate = layer(candidate, pooled.indices, pooled.mask)
+        if self.candidate_layers:
+            buckets = classify_overlap_buckets(pooled.indices)
+            for layer in self.candidate_layers:
+                candidate = layer(candidate, pooled.indices, pooled.mask, buckets=buckets)
 
         query = self.query_projection(query_states)
         if self.query_layers:

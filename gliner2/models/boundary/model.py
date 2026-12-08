@@ -14,6 +14,7 @@ Half-open ``[start, end)`` coordinates throughout; there is no width axis.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import tempfile
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union
@@ -64,6 +65,7 @@ from gliner2.models.boundary.proposal import (
     ProposalSettings,
     SparseBoundaryProposer,
 )
+from gliner2.models.boundary.indexing import gather_rows
 from gliner2.models.boundary.scoring import SparseBoundaryPairScorer, gather_boundary_states
 from gliner2.models.boundary.pool import (
     DocumentCandidatePool,
@@ -281,6 +283,10 @@ class BoundaryHead(nn.Module):
         query_mask: torch.BoolTensor,
         indices: torch.LongTensor,
         valid_mask: Optional[torch.BoolTensor] = None,
+        *,
+        encoding: Optional[BoundaryEncoding] = None,
+        marginals: Optional[BoundaryMarginals] = None,
+        content_prefix: Optional[Tuple[torch.Tensor, Optional[torch.Tensor]]] = None,
     ) -> torch.Tensor:
         """Score caller-provided half-open spans for every query.
 
@@ -319,15 +325,17 @@ class BoundaryHead(nn.Module):
                 )
             legal = legal & valid_mask
 
-        encoding = self.boundary_encoder(token_states, text_mask)
-        marginals = self.boundary_query_head(
-            encoding.states,
-            encoding.mask,
-            token_states,
-            text_mask,
-            query_states,
-            query_mask,
-        )
+        if encoding is None:
+            encoding = self.boundary_encoder(token_states, text_mask)
+        if marginals is None:
+            marginals = self.boundary_query_head(
+                encoding.states,
+                encoding.mask,
+                token_states,
+                text_mask,
+                query_states,
+                query_mask,
+            )
         inside_prefix = (
             marginals.inside_prefix if self.use_inside_evidence else None
         )
@@ -343,6 +351,7 @@ class BoundaryHead(nn.Module):
                 query_mask,
                 indices,
                 legal,
+                content_prefix=content_prefix,
             )
         compatibility = self.boundary_proposer.score_explicit_pairs(
             encoding.states, query_states, indices, legal
@@ -378,7 +387,98 @@ class BoundaryHead(nn.Module):
         query_mask: torch.BoolTensor,
         indices: torch.LongTensor,
         legal: torch.BoolTensor,
+        *,
+        content_prefix: Optional[Tuple[torch.Tensor, Optional[torch.Tensor]]] = None,
     ) -> torch.Tensor:
+        # When candidate/query cross-attention layers are absent, each candidate
+        # in SharedPoolScorer is scored strictly independently of all other pool
+        # members, so we can score the requested spans directly without building
+        # the full document Cartesian pool or running pool deduplication.
+        if (
+            not self.shared_pool_scorer.candidate_layers
+            and not self.shared_pool_scorer.query_layers
+        ):
+            b, q, c, _ = indices.shape
+            n_boundaries = encoding.states.shape[1]
+            d = encoding.states.shape[-1]
+            shared_across_queries = q == 1 or (
+                indices.dim() == 4 and indices.stride(1) == 0
+            )
+            if shared_across_queries and c <= self.settings.pool_size:
+                pool_indices = indices[:, 0]
+                pool_mask = legal[:, 0] if q == 1 else legal.any(dim=1)
+                safe_s = pool_indices[..., 0].clamp(0, n_boundaries - 1)
+                safe_e = pool_indices[..., 1].clamp(0, n_boundaries - 1)
+                gs = self.shared_pool_builder.start_projection(
+                    gather_rows(encoding.states, safe_s)
+                )
+                ge = self.shared_pool_builder.end_projection(
+                    gather_rows(encoding.states, safe_e)
+                )
+                compat = (gs * ge).sum(-1) / math.sqrt(d)
+                compat = torch.where(pool_mask, compat, torch.zeros_like(compat))
+                pooled = PooledCandidates(
+                    indices=pool_indices,
+                    mask=pool_mask,
+                    proposal_logits=None,
+                    gold_mask=None,
+                    compat_logits=compat,
+                )
+                logits, _ = self.shared_pool_scorer(
+                    encoding.states,
+                    query_states,
+                    query_mask,
+                    pooled,
+                    marginals.start_logits,
+                    marginals.end_logits,
+                    inside_prefix,
+                    text_lengths,
+                    token_states,
+                    text_mask,
+                    inside_prefix_mean=marginals.inside_prefix_mean,
+                    content_prefix=content_prefix,
+                )
+                return logits.transpose(1, 2).masked_fill(~legal, MASK_LOGIT)
+
+            if not shared_across_queries and q * c <= self.settings.pool_size:
+                pool_indices = indices.reshape(b, q * c, 2)
+                pool_mask = legal.reshape(b, q * c)
+                safe_s = pool_indices[..., 0].clamp(0, n_boundaries - 1)
+                safe_e = pool_indices[..., 1].clamp(0, n_boundaries - 1)
+                gs = self.shared_pool_builder.start_projection(
+                    gather_rows(encoding.states, safe_s)
+                )
+                ge = self.shared_pool_builder.end_projection(
+                    gather_rows(encoding.states, safe_e)
+                )
+                compat = (gs * ge).sum(-1) / math.sqrt(d)
+                compat = torch.where(pool_mask, compat, torch.zeros_like(compat))
+                pooled = PooledCandidates(
+                    indices=pool_indices,
+                    mask=pool_mask,
+                    proposal_logits=None,
+                    gold_mask=None,
+                    compat_logits=compat,
+                )
+                logits, _ = self.shared_pool_scorer(
+                    encoding.states,
+                    query_states,
+                    query_mask,
+                    pooled,
+                    marginals.start_logits,
+                    marginals.end_logits,
+                    inside_prefix,
+                    text_lengths,
+                    token_states,
+                    text_mask,
+                    inside_prefix_mean=marginals.inside_prefix_mean,
+                    content_prefix=content_prefix,
+                )
+                scores = torch.diagonal(
+                    logits.view(b, q, c, q), dim1=1, dim2=3
+                ).transpose(1, 2)
+                return scores.masked_fill(~legal, MASK_LOGIT)
+
         # pooled spans attend to each other, so score the requested spans inside
         # the pool
         pooled = self.shared_pool_builder(
@@ -403,6 +503,7 @@ class BoundaryHead(nn.Module):
             token_states,
             text_mask,
             inside_prefix_mean=marginals.inside_prefix_mean,
+            content_prefix=content_prefix,
         )
         match = (
             (indices.unsqueeze(3) == pooled.indices[:, None, None]).all(-1)
@@ -428,6 +529,8 @@ class BoundaryHead(nn.Module):
         return_candidates: bool = True,
         gold_injection_prob: Optional[float] = None,
         collect_diagnostics: Optional[bool] = None,
+        need_candidate_states: bool = True,
+        intermediates_out: Optional[Dict[str, Any]] = None,
     ) -> ExtractorOutput:
         b, l, _ = token_states.shape
         text_lengths = text_mask.sum(dim=1).long()
@@ -438,6 +541,19 @@ class BoundaryHead(nn.Module):
             token_states, text_mask,
             query_states, query_mask,
         )
+        content_prefix = None
+        if (
+            intermediates_out is not None
+            and self.settings.candidate_pool == "shared"
+            and self.shared_pool_scorer.content_pooler is not None
+        ):
+            content_prefix = self.shared_pool_scorer.content_pooler.build_prefix(
+                token_states, text_mask
+            )
+        if intermediates_out is not None:
+            intermediates_out["encoding"] = encoding
+            intermediates_out["marginals"] = marginals
+            intermediates_out["content_prefix"] = content_prefix
 
         gold_pairs = None
         gold_mask = None
@@ -483,6 +599,7 @@ class BoundaryHead(nn.Module):
                 token_states,
                 text_mask,
                 inside_prefix_mean=marginals.inside_prefix_mean,
+                content_prefix=content_prefix,
             )
             q = query_states.shape[1]
             c = pooled.indices.shape[1]
@@ -504,8 +621,7 @@ class BoundaryHead(nn.Module):
                 ),
             )
             pair_logits = pooled_logits.transpose(1, 2)
-            if self.candidate_encoder is not None:
-                from gliner2.models.boundary.indexing import gather_rows
+            if self.candidate_encoder is not None and need_candidate_states:
                 ps = gather_rows(encoding.states, pooled.indices[..., 0])
                 pe = gather_rows(encoding.states, pooled.indices[..., 1])
                 pooled_candidate_states = self.candidate_encoder(
@@ -586,7 +702,11 @@ class BoundaryHead(nn.Module):
         candidates = None
         if return_candidates:
             candidate_states = pooled_candidate_states
-            if self.candidate_encoder is not None and pooled is None:
+            if (
+                self.candidate_encoder is not None
+                and need_candidate_states
+                and pooled is None
+            ):
                 starts = proposals.indices[..., 0]
                 ends = proposals.indices[..., 1]
                 g_start = gather_boundary_states(encoding.states, starts)  # [B,Q,C,d]
@@ -1425,13 +1545,21 @@ class BoundaryExtractorModel(BaseExtractorModel):
             text_states = gather_routed(
                 batch.text_word_indices, batch.text_word_mask
             )
-            query_states = gather_routed(
-                batch.query_marker_indices, batch.query_marker_mask
+            query_states = (
+                gather_routed(
+                    batch.query_marker_indices, batch.query_marker_mask
+                )
+                if batch.query_marker_indices.shape[1] > 0
+                else token_embeddings.new_zeros((token_embeddings.shape[0], 0, h))
             )
             text_mask = batch.text_word_mask
             query_mask = batch.query_marker_mask
-            cls_states = gather_routed(
-                batch.cls_marker_indices, batch.cls_marker_mask
+            cls_states = (
+                gather_routed(
+                    batch.cls_marker_indices, batch.cls_marker_mask
+                )
+                if batch.cls_marker_indices.shape[1] > 0
+                else token_embeddings.new_zeros((token_embeddings.shape[0], 0, h))
             )
 
             ext_specs: List[List[Dict[str, Any]]] = []
