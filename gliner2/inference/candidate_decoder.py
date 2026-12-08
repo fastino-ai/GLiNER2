@@ -19,6 +19,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from gliner2._native import FAST_CORE
 from gliner2.inference.overlap import resolve_overlaps
 from gliner2.models.base import QueryLayout, QuerySpec
 from gliner2.models.candidates import CandidateSet, ScoredSpanCandidate
@@ -183,20 +184,28 @@ def finalize_spans(
     if overlap_policy is None:
         # Preserve the span architecture's published confidence-first greedy
         # default. Explicit policies use the shared deterministic resolver.
-        ranked = sorted(raw_spans, key=lambda span: span[1], reverse=True)
-        if suppress:
-            spans = []
-            for candidate in ranked:
-                candidate_start, candidate_end = candidate[2], candidate[3]
-                if any(
-                    candidate_start < existing[3]
-                    and existing[2] < candidate_end
-                    for existing in spans
-                ):
-                    continue
-                spans.append(candidate)
+        if suppress and FAST_CORE is not None and len(raw_spans) > 1:
+            kept_idx = FAST_CORE.greedy_nms(
+                [s[1] for s in raw_spans],
+                [s[2] for s in raw_spans],
+                [s[3] for s in raw_spans],
+            )
+            spans = [raw_spans[i] for i in kept_idx]
         else:
-            spans = ranked
+            ranked = sorted(raw_spans, key=lambda span: span[1], reverse=True)
+            if suppress:
+                spans = []
+                for candidate in ranked:
+                    candidate_start, candidate_end = candidate[2], candidate[3]
+                    if any(
+                        candidate_start < existing[3]
+                        and existing[2] < candidate_end
+                        for existing in spans
+                    ):
+                        continue
+                    spans.append(candidate)
+            else:
+                spans = ranked
     else:
         spans = resolve_overlaps(
             raw_spans,

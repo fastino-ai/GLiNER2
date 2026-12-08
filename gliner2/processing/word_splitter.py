@@ -13,7 +13,9 @@ from __future__ import annotations
 import re
 import sys
 import unicodedata
-from typing import Any, Callable, Iterator, Optional, Tuple, Union
+from typing import Any, Callable, Iterator, List, Optional, Tuple, Union
+
+from gliner2._native import FAST_CORE, FAST_WHITESPACE_AVAILABLE
 
 WordSplitter = Callable[[str, bool], Iterator[Tuple[str, int, int]]]
 WordSplitterSpec = Union[str, WordSplitter, type]
@@ -39,12 +41,39 @@ class WhitespaceTokenSplitter:
         re.VERBOSE | re.IGNORECASE,
     )
 
+    def split_lists(
+        self, text: str, lower: bool = True
+    ) -> Tuple[List[str], List[int], List[int]]:
+        """Return ``(tokens, starts, ends)`` lists directly without tuple boxing."""
+        if FAST_WHITESPACE_AVAILABLE:
+            return FAST_CORE.split_whitespace(text, lower)
+        tokens: List[str] = []
+        starts: List[int] = []
+        ends: List[int] = []
+        if lower:
+            for m in self._PATTERN.finditer(text):
+                tokens.append(m.group().lower())
+                starts.append(m.start())
+                ends.append(m.end())
+        else:
+            for m in self._PATTERN.finditer(text):
+                tokens.append(m.group())
+                starts.append(m.start())
+                ends.append(m.end())
+        return tokens, starts, ends
+
     def __call__(self, text: str, lower: bool = True) -> Iterator[Tuple[str, int, int]]:
         # Match against the original text (the pattern is already case-insensitive)
         # so offsets index the caller's string, then lower-case only the token
         # value. Lower-casing the text first is unsafe because Unicode case
         # folding can change length (e.g. "İ".lower() -> "i\u0307"), which would
         # corrupt the recorded start/end offsets.
+        if FAST_WHITESPACE_AVAILABLE:
+            tokens, starts, ends = FAST_CORE.split_whitespace(text, lower)
+            return zip(tokens, starts, ends)
+        return self._iter_python(text, lower)
+
+    def _iter_python(self, text: str, lower: bool = True) -> Iterator[Tuple[str, int, int]]:
         for m in self._PATTERN.finditer(text):
             token = m.group()
             yield (token.lower() if lower else token), m.start(), m.end()
@@ -61,7 +90,34 @@ class CharLevelSplitter:
 
     _PATTERN = re.compile(r"[A-Za-z0-9@._\-+]+|\S")
 
+    def split_lists(
+        self, text: str, lower: bool = True
+    ) -> Tuple[List[str], List[int], List[int]]:
+        """Return ``(tokens, starts, ends)`` lists directly without tuple boxing."""
+        if FAST_CORE is not None:
+            return FAST_CORE.split_char(text, lower)
+        tokens: List[str] = []
+        starts: List[int] = []
+        ends: List[int] = []
+        if lower:
+            for m in self._PATTERN.finditer(text):
+                tokens.append(m.group().lower())
+                starts.append(m.start())
+                ends.append(m.end())
+        else:
+            for m in self._PATTERN.finditer(text):
+                tokens.append(m.group())
+                starts.append(m.start())
+                ends.append(m.end())
+        return tokens, starts, ends
+
     def __call__(self, text: str, lower: bool = True) -> Iterator[Tuple[str, int, int]]:
+        if FAST_CORE is not None:
+            tokens, starts, ends = FAST_CORE.split_char(text, lower)
+            return zip(tokens, starts, ends)
+        return self._iter_python(text, lower)
+
+    def _iter_python(self, text: str, lower: bool = True) -> Iterator[Tuple[str, int, int]]:
         for m in self._PATTERN.finditer(text):
             token = m.group()
             yield (token.lower() if lower else token), m.start(), m.end()
