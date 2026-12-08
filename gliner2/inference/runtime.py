@@ -556,7 +556,9 @@ class ExtractorRuntimeMixin:
                 ):
                     continue
 
-                schema_name = schema_tokens[2].split(" [DESCRIPTION] ")[0]
+                schema_name = self._schema_result_name(
+                    schema_tokens, task_type, metadata_list[sample_index]
+                )
                 embs = torch.stack(all_schema_embs[sample_index][task_index])
 
                 if task_type == "classifications":
@@ -824,7 +826,7 @@ class ExtractorRuntimeMixin:
             if len(schema_tokens) < 4 or not schema_embs[i]:
                 continue
 
-            schema_name = schema_tokens[2].split(" [DESCRIPTION] ")[0]
+            schema_name = self._schema_result_name(schema_tokens, task_type, metadata)
             embs = torch.stack(schema_embs[i])
 
             if task_type == "classifications":
@@ -840,6 +842,22 @@ class ExtractorRuntimeMixin:
                 )
 
         return results
+
+    @staticmethod
+    def _schema_result_name(
+        schema_tokens: List[str], task_type: str, metadata: Dict
+    ) -> str:
+        """Name a task's result from its prompt token.
+
+        A described relation's prompt is ``"<name>: <description>"``; its
+        result is keyed by the relation name alone.
+        """
+        name = schema_tokens[2].split(" [DESCRIPTION] ")[0]
+        if task_type == "relations":
+            for relation, description in metadata.get("relation_descriptions", {}).items():
+                if description and name == f"{relation}: {description}":
+                    return relation
+        return name
 
     @staticmethod
     def _resolve_classification_config(
