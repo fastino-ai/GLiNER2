@@ -5,28 +5,47 @@ available from the torch-free base install. Model, configuration, and LoRA
 objects remain lazy so importing :mod:`gliner2` never imports the ML stack.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 __version__ = "2.2.0"
 
-from .api_client import (
-    AuthenticationError,
-    GLiNER2API,
-    GLiNER2APIError,
-    ServerError,
-    ValidationError,
-)
-from .inference.schema import RegexValidator, Schema, StructureBuilder
-from .inference.schema_model import (
-    ClassificationInput,
-    FieldInput,
-    SchemaInput,
-    StructureInput,
-)
-from .training.data import InputExample, TrainingDataset
+if TYPE_CHECKING:
+    from .api_client import (
+        AuthenticationError,
+        GLiNER2API,
+        GLiNER2APIError,
+        ServerError,
+        ValidationError,
+    )
+    from .inference.schema import RegexValidator, Schema, StructureBuilder
+    from .inference.schema_model import (
+        ClassificationInput,
+        FieldInput,
+        SchemaInput,
+        StructureInput,
+    )
+    from .training.data import InputExample, TrainingDataset
 
-# Concise documented alias; keep GLiNER2API for backward compatibility.
-API = GLiNER2API
+    API = GLiNER2API
 
 _LAZY = {
+    "API": ("gliner2.api_client", "GLiNER2API"),
+    "AuthenticationError": ("gliner2.api_client", "AuthenticationError"),
+    "GLiNER2API": ("gliner2.api_client", "GLiNER2API"),
+    "GLiNER2APIError": ("gliner2.api_client", "GLiNER2APIError"),
+    "ServerError": ("gliner2.api_client", "ServerError"),
+    "ValidationError": ("gliner2.api_client", "ValidationError"),
+    "RegexValidator": ("gliner2.inference.schema", "RegexValidator"),
+    "Schema": ("gliner2.inference.schema", "Schema"),
+    "StructureBuilder": ("gliner2.inference.schema", "StructureBuilder"),
+    "ClassificationInput": ("gliner2.inference.schema_model", "ClassificationInput"),
+    "FieldInput": ("gliner2.inference.schema_model", "FieldInput"),
+    "SchemaInput": ("gliner2.inference.schema_model", "SchemaInput"),
+    "StructureInput": ("gliner2.inference.schema_model", "StructureInput"),
+    "InputExample": ("gliner2.training.data", "InputExample"),
+    "TrainingDataset": ("gliner2.training.data", "TrainingDataset"),
     "GLiNER2": ("gliner2.inference.engine", "GLiNER2"),
     "Extractor": ("gliner2.model", "Extractor"),
     "ExtractorConfig": ("gliner2.configuration", "ExtractorConfig"),

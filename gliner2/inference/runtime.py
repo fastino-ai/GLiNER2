@@ -314,25 +314,45 @@ class ExtractorRuntimeMixin:
 
         dataset = list(zip(texts, schema_dicts))
 
-        from torch.utils.data import DataLoader
-
-        # Lazy: trainer.py imports peft, which serving images do not install.
-        from gliner2.training.trainer import ExtractorCollator
-
-        if max_len is None:
-            if getattr(self, "_inference_collator", None) is None:
-                self._inference_collator = ExtractorCollator(
-                    self.processor, is_training=False, architecture=self.architecture
+        if hidden_states is not None:
+            batches = [
+                self.processor.collate_fn_inference(
+                    dataset, max_len=max_len, architecture=self.architecture
                 )
-            collator = self._inference_collator
+            ]
+        elif num_workers == 0:
+            if len(dataset) <= batch_size:
+                batches = [
+                    self.processor.collate_fn_inference(
+                        dataset, max_len=max_len, architecture=self.architecture
+                    )
+                ]
+            else:
+                batches = (
+                    self.processor.collate_fn_inference(
+                        dataset[start : start + batch_size],
+                        max_len=max_len,
+                        architecture=self.architecture,
+                    )
+                    for start in range(0, len(dataset), batch_size)
+                )
         else:
-            collator = ExtractorCollator(
-                self.processor, is_training=False, max_len=max_len, architecture=self.architecture
-            )
+            from torch.utils.data import DataLoader
 
-        if hidden_states is not None or (len(dataset) <= batch_size and num_workers == 0):
-            batches = [collator(dataset)]
-        else:
+            # Lazy: trainer.py imports peft/torch.optim, which inference-only
+            # workloads should not pay to import when num_workers == 0.
+            from gliner2.training.trainer import ExtractorCollator
+
+            if max_len is None:
+                if getattr(self, "_inference_collator", None) is None:
+                    self._inference_collator = ExtractorCollator(
+                        self.processor, is_training=False, architecture=self.architecture
+                    )
+                collator = self._inference_collator
+            else:
+                collator = ExtractorCollator(
+                    self.processor, is_training=False, max_len=max_len, architecture=self.architecture
+                )
             batches = DataLoader(
                 dataset,
                 batch_size=batch_size,
