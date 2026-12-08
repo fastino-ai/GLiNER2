@@ -185,6 +185,20 @@ class CountLSTM(nn.Module):
         return self.projector(torch.cat([output, pc_emb.unsqueeze(0).expand_as(output)], dim=-1))
 
 
+    def forward_batched(self, pc_embs: torch.Tensor, max_count: int) -> torch.Tensor:
+        """Batched count embedding over ``(B, M, D)`` -> ``(B, L, M, D)``."""
+        B, M, D = pc_embs.shape
+        L = min(max_count, self.max_count)
+        count_indices = torch.arange(L, device=pc_embs.device)
+        pos_seq = self.pos_embedding(count_indices).unsqueeze(1).expand(L, B * M, D)
+        flat_pc = pc_embs.reshape(B * M, D)
+        output = self.gru(pos_seq, flat_pc)
+        projected = self.projector(
+            torch.cat([output, flat_pc.unsqueeze(0).expand_as(output)], dim=-1)
+        )
+        return projected.view(L, B, M, D).transpose(0, 1)
+
+
 class CountLSTMv2(nn.Module):
     def __init__(self, hidden_size, max_count=20):
         super().__init__()
@@ -215,6 +229,19 @@ class CountLSTMv2(nn.Module):
 
         pc_broadcast = pc_emb.unsqueeze(0).expand_as(output)
         return self.transformer(output + pc_broadcast)
+
+    def forward_batched(self, pc_embs: torch.Tensor, max_count: int) -> torch.Tensor:
+        """Batched count embedding over ``(B, M, D)`` -> ``(B, L, M, D)``."""
+        B, M, D = pc_embs.shape
+        L = min(max_count, self.max_count)
+        full_idx = torch.arange(self.max_count, device=pc_embs.device)
+        count_idx = full_idx[:L]
+        pos_seq = self.pos_embedding(count_idx).unsqueeze(1).expand(L, B * M, D)
+        flat_pc = pc_embs.reshape(B * M, D)
+        output = self.gru(pos_seq, flat_pc)  # (L, B*M, D)
+        combined = (output + flat_pc.unsqueeze(0)).view(L * B, M, D)
+        transformed = self.transformer(combined)  # (L*B, M, D)
+        return transformed.view(L, B, M, D).transpose(0, 1)
 
 
 class CountLSTMoE(nn.Module):
@@ -303,6 +330,21 @@ class CountLSTMoE(nn.Module):
         # ───── mixture weighted by gates ─────
         out = (gates.unsqueeze(-1) * x).sum(dim=2)  # [L, M, D]
         return out
+
+    def forward_batched(self, pc_embs: torch.Tensor, max_count: int) -> torch.Tensor:
+        """Batched count embedding over ``(B, M, D)`` -> ``(B, L, M, D)``."""
+        B, M, D = pc_embs.shape
+        L = min(max_count, self.max_count)
+        idx = torch.arange(L, device=pc_embs.device)
+        pos_seq = self.pos_embedding(idx).unsqueeze(1).expand(L, B * M, D)
+        h = self.gru(pos_seq, pc_embs.reshape(B * M, D))  # [L, B*M, D]
+        gates = self.router(h)  # [L, B*M, E]
+        x = torch.einsum("lmd,edh->lmeh", h, self.w1) + self.b1
+        x = F.gelu(x)
+        x = self.dropout(x)
+        x = torch.einsum("lmeh,ehd->lmed", x, self.w2) + self.b2
+        out = (gates.unsqueeze(-1) * x).sum(dim=2)  # [L, B*M, D]
+        return out.view(L, B, M, D).transpose(0, 1)
 
 
 # =============================================================================
@@ -501,6 +543,94 @@ class SpanMarkerV0(nn.Module):
             logits = logits.masked_fill(~valid[:, None, :, :], float("-inf"))
         return logits
 
+    def score_queries_packed(
+        self,
+        token_embs_list,
+        query_embs_list,
+        *,
+        mask_invalid: bool = True,
+    ):
+        """Score variable-length samples by packing valid tokens without padding waste.
+
+        Algebraically identical to ``score_queries()`` on every valid span, while
+        avoiding ``O(B * max_L * max_width * 4H)`` compute and VRAM on mixed-length
+        batches.
+        """
+        if not token_embs_list:
+            return []
+
+        device = token_embs_list[0].device
+        W = self.max_width
+        first_linear = self.out_project[0]   # 2H -> 4H
+        dropout = self.out_project[2]
+        final_linear = self.out_project[3]   # 4H -> H
+        H = token_embs_list[0].shape[-1]
+
+        text_lengths = [t.shape[0] for t in token_embs_list]
+        packed_h = torch.cat(token_embs_list, dim=0)  # [T, H]
+        T = packed_h.shape[0]
+        if T == 0:
+            return [
+                t.new_empty((q.shape[0], 0, W))
+                for t, q in zip(token_embs_list, query_embs_list)
+            ]
+
+        start_rep = self.project_start(packed_h).relu()
+        end_rep = self.project_end(packed_h).relu()
+
+        start_hidden = F.linear(start_rep, first_linear.weight[:, :H], None)  # [T, 4H]
+        end_hidden = F.linear(end_rep, first_linear.weight[:, H:], None)      # [T, 4H]
+
+        end_padded = F.pad(end_hidden, (0, 0, 0, W - 1))  # [T + W - 1, 4H]
+        end_windows = end_padded.unfold(0, W, 1).permute(0, 2, 1)  # [T, W, 4H]
+        hidden = start_hidden.unsqueeze(1) + end_windows
+        if first_linear.bias is not None:
+            hidden = hidden + first_linear.bias
+        hidden = dropout(hidden.relu())  # [T, W, 4H]
+
+        # Fold all queries in one matmul
+        query_counts = [q.shape[0] for q in query_embs_list]
+        all_queries = torch.cat(query_embs_list, dim=0)  # [Q_tot, H]
+        all_folded = torch.matmul(all_queries, final_linear.weight)  # [Q_tot, 4H]
+        all_bias = (
+            torch.matmul(all_queries, final_linear.bias)
+            if final_linear.bias is not None
+            else None
+        )
+
+        # Build reusable upper-bound validity table for max_L
+        max_L = max(text_lengths)
+        if mask_invalid:
+            starts_ref = torch.arange(max_L, device=device).unsqueeze(1)
+            widths_ref = torch.arange(W, device=device).unsqueeze(0)
+            ends_ref = starts_ref + widths_ref  # [max_L, W]
+
+        results = []
+        t_off = 0
+        q_off = 0
+        for tl, ql in zip(text_lengths, query_counts):
+            if tl == 0 or ql == 0:
+                results.append(packed_h.new_empty((ql, tl, W)))
+                t_off += tl
+                q_off += ql
+                continue
+            h_i = hidden[t_off : t_off + tl].reshape(tl * W, -1)  # [tl*W, 4H]
+            fq_t = all_folded[q_off : q_off + ql].transpose(0, 1)  # [4H, ql]
+            if all_bias is not None:
+                qb = all_bias[q_off : q_off + ql]  # [ql]
+                logits_i = torch.addmm(qb.unsqueeze(0), h_i, fq_t)  # [tl*W, ql]
+            else:
+                logits_i = torch.matmul(h_i, fq_t)
+            logits_i = logits_i.transpose(0, 1).reshape(ql, tl, W)
+            if mask_invalid:
+                invalid_i = ends_ref[:tl] >= tl
+                logits_i = logits_i.masked_fill(invalid_i.unsqueeze(0), float("-inf"))
+            results.append(logits_i)
+            t_off += tl
+            q_off += ql
+
+        return results
+
 
 class SpanRepLayer(nn.Module):
     """Factory class for various span representation approaches.
@@ -556,4 +686,16 @@ class SpanRepLayer(nn.Module):
         """Direct factorized span scoring for ``markerV0``."""
         return self.span_rep_layer.score_queries(
             x, queries, text_lengths, mask_invalid=mask_invalid
+        )
+
+    def score_queries_packed(
+        self,
+        token_embs_list,
+        query_embs_list,
+        *,
+        mask_invalid: bool = True,
+    ):
+        """Packed variable-length direct span scoring for ``markerV0``."""
+        return self.span_rep_layer.score_queries_packed(
+            token_embs_list, query_embs_list, mask_invalid=mask_invalid
         )
