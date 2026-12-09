@@ -556,7 +556,9 @@ class ExtractorRuntimeMixin:
                 ):
                     continue
 
-                schema_name = schema_tokens[2].split(" [DESCRIPTION] ")[0]
+                schema_name = self._schema_result_name(
+                    schema_tokens, task_type, metadata_list[sample_index]
+                )
                 embs = torch.stack(all_schema_embs[sample_index][task_index])
 
                 if task_type == "classifications":
@@ -707,6 +709,10 @@ class ExtractorRuntimeMixin:
 
         # Batch the count head across every span task to avoid per-schema device
         # synchronizations while preserving the same pointwise count network.
+        # An entity schema is always one instance: training never supervises
+        # the count head on entity schemas, so its prediction there is not
+        # used. Otherwise a large label set can tip it to zero and drop every
+        # entity label.
         count_records = []
         count_inputs = []
         for sample_idx in range(batch_size):
@@ -729,20 +735,24 @@ class ExtractorRuntimeMixin:
 
                 embs = torch.stack(schema_emb_list)
                 count_records.append((sample_idx, task_idx, embs))
-                count_inputs.append(embs[0])
+                if task_type != "entities":
+                    count_inputs.append(embs[0])
 
         if count_inputs:
-            counts = self.count_pred(torch.stack(count_inputs)).argmax(dim=-1).tolist()
+            counts = iter(self.count_pred(torch.stack(count_inputs)).argmax(dim=-1).tolist())
         else:
-            counts = []
+            counts = iter(())
 
         # Build count-aware structural queries and concatenate them by sample.
         query_chunks: List[List[torch.Tensor]] = [[] for _ in range(batch_size)]
         query_slices: Dict[Tuple[int, int], Tuple[int, int, int, int]] = {}
         query_offsets = [0] * batch_size
 
-        for (sample_idx, task_idx, embs), pred_count in zip(count_records, counts):
-            pred_count = int(pred_count)
+        for sample_idx, task_idx, embs in count_records:
+            if batch.task_types[sample_idx][task_idx] == "entities":
+                pred_count = 1
+            else:
+                pred_count = int(next(counts))
             pred_counts[sample_idx][task_idx] = pred_count
             if pred_count <= 0:
                 continue
@@ -750,10 +760,6 @@ class ExtractorRuntimeMixin:
             struct_proj = self.count_embed(embs[1:], pred_count)
             if struct_proj.numel() == 0:
                 continue
-
-            # Entity decoding consumes only structural instance 0.
-            if batch.task_types[sample_idx][task_idx] == "entities":
-                struct_proj = struct_proj[:1]
 
             count_dim, field_dim, hidden = struct_proj.shape
             flat_queries = struct_proj.reshape(count_dim * field_dim, hidden)
@@ -820,7 +826,7 @@ class ExtractorRuntimeMixin:
             if len(schema_tokens) < 4 or not schema_embs[i]:
                 continue
 
-            schema_name = schema_tokens[2].split(" [DESCRIPTION] ")[0]
+            schema_name = self._schema_result_name(schema_tokens, task_type, metadata)
             embs = torch.stack(schema_embs[i])
 
             if task_type == "classifications":
@@ -836,6 +842,22 @@ class ExtractorRuntimeMixin:
                 )
 
         return results
+
+    @staticmethod
+    def _schema_result_name(
+        schema_tokens: List[str], task_type: str, metadata: Dict
+    ) -> str:
+        """Name a task's result from its prompt token.
+
+        A described relation's prompt is ``"<name>: <description>"``; its
+        result is keyed by the relation name alone.
+        """
+        name = schema_tokens[2].split(" [DESCRIPTION] ")[0]
+        if task_type == "relations":
+            for relation, description in metadata.get("relation_descriptions", {}).items():
+                if description and name == f"{relation}: {description}":
+                    return relation
+        return name
 
     @staticmethod
     def _resolve_classification_config(
