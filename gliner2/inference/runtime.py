@@ -1095,10 +1095,11 @@ class ExtractorRuntimeMixin:
                 continue
             active_items.append((sample_idx, task_idx, field_embs, pred_count))
 
-        count_embed_orig = getattr(self.count_embed, "_orig_mod", self.count_embed)
-        can_batch_count_embed = hasattr(count_embed_orig, "forward_batched")
-
         struct_projs: List[Optional[torch.Tensor]] = [None] * len(active_items)
+        count_embed_orig = (
+            getattr(self.count_embed, "_orig_mod", self.count_embed) if active_items else None
+        )
+        can_batch_count_embed = hasattr(count_embed_orig, "forward_batched")
         if can_batch_count_embed and len(active_items) > 1:
             groups_by_m: Dict[int, List[int]] = {}
             for item_idx, (_, _, field_embs, _) in enumerate(active_items):
