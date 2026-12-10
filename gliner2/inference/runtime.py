@@ -25,6 +25,7 @@ import torch
 
 logger = logging.getLogger(__name__)
 
+from gliner2._native import FAST_CORE
 from gliner2.inference.schema import (  # noqa: F401 - compatibility exports
     AttributeGroup,
     RegexValidator,
@@ -1906,11 +1907,35 @@ class ExtractorRuntimeMixin:
         end_map: List[int],
     ) -> List[Tuple[str, float, int, int]]:
         """Find valid spans above threshold. Returns (text, confidence, char_start, char_end)."""
+        if (
+            FAST_CORE is not None
+            and scores.device.type == "cpu"
+            and scores.ndim == 2
+            and scores.dtype in (torch.float32, torch.float16)
+        ):
+            starts_l, ends_l, confs_l = FAST_CORE.find_spans_2d(
+                scores.detach().numpy(), float(threshold), int(text_len)
+            )
+            spans = []
+            map_len = len(start_map)
+            end_map_len = len(end_map)
+            for start, end, conf in zip(starts_l, ends_l, confs_l):
+                if start < map_len and end - 1 < end_map_len:
+                    char_start = start_map[start]
+                    char_end = end_map[end - 1]
+                    text_span = text[char_start:char_end].strip()
+                    if text_span:
+                        spans.append((text_span, conf, char_start, char_end))
+            return spans
+
         valid = torch.where(scores >= threshold)
         starts, widths = valid
+        if starts.numel() == 0:
+            return []
 
+        confs = scores[starts, widths].tolist()
         spans = []
-        for start, width in zip(starts.tolist(), widths.tolist()):
+        for start, width, conf in zip(starts.tolist(), widths.tolist(), confs):
             end = start + width + 1
             if 0 <= start < text_len and end <= text_len:
                 try:
@@ -1921,7 +1946,6 @@ class ExtractorRuntimeMixin:
                     continue
 
                 if text_span:
-                    conf = scores[start, width].item()
                     spans.append((text_span, conf, char_start, char_end))
 
         return spans

@@ -15,6 +15,7 @@ from typing import Any, Dict, Mapping, NamedTuple, Tuple, List, Optional
 import torch
 from transformers import AutoTokenizer
 
+from gliner2._native import FAST_CORE
 from gliner2.classification.errors import SchemaError
 from gliner2.processing.targets import SurfaceSpan, char_span_to_word_boundaries
 from gliner2.processing.word_splitter import (  # noqa: F401 - public re-exports
@@ -358,6 +359,40 @@ class SamplingConfig:
 # =============================================================================
 
 
+class _TokenizeCache:
+    """Unified LRU cache for subword tokens and their corresponding token IDs.
+
+    Exposes ``__call__``, ``cache_info``, and ``cache_clear`` matching
+    ``functools.lru_cache(tokenizer.tokenize)`` while allowing callers to fetch
+    cached subword IDs directly via ``get_ids()`` without repeating
+    ``convert_tokens_to_ids()``.
+    """
+
+    __slots__ = ("_pair_cache", "cache_info", "cache_clear")
+
+    def __init__(self, tokenizer, maxsize: int = _TOKENIZE_CACHE_SIZE):
+        tokenize = tokenizer.tokenize
+        convert = tokenizer.convert_tokens_to_ids
+
+        @lru_cache(maxsize=maxsize)
+        def _tokenize_pair(token: str):
+            sub_tokens = tokenize(token)
+            if not sub_tokens:
+                return (), ()
+            sub_ids = convert(sub_tokens)
+            return tuple(sub_tokens), tuple(sub_ids)
+
+        self._pair_cache = _tokenize_pair
+        self.cache_info = _tokenize_pair.cache_info
+        self.cache_clear = _tokenize_pair.cache_clear
+
+    def __call__(self, token: str) -> List[str]:
+        return list(self._pair_cache(token)[0])
+
+    def get_ids(self, token: str) -> Tuple[int, ...]:
+        return self._pair_cache(token)[1]
+
+
 class SchemaTransformer:
     """
     Schema-based text transformer for GLiNER2.
@@ -423,14 +458,22 @@ class SchemaTransformer:
             for t in (self.P_TOKEN, self.C_TOKEN, self.E_TOKEN, self.R_TOKEN, self.L_TOKEN)
         )
 
-        # OPT-6: Cache tokenized forms of special tokens and common punctuation
+        # OPT-6: Cache tokenized forms and token IDs of special tokens and common punctuation
         self._token_cache = {}
+        self._token_id_cache: Dict[str, Tuple[int, ...]] = {}
         for tok in self.SPECIAL_TOKENS + ["(", ")", ",", "|"]:
-            self._token_cache[tok] = self.tokenizer.tokenize(tok)
+            sub_toks = self.tokenizer.tokenize(tok)
+            self._token_cache[tok] = sub_toks
+            self._token_id_cache[tok] = (
+                tuple(self.tokenizer.convert_tokens_to_ids(sub_toks)) if sub_toks else ()
+            )
         # Bounded LRU for every other token (words, schema labels). tokenize() is
         # deterministic per string, so this is byte-exact; the cache only removes
         # redundant work. Per-instance, thread-safe (functools.lru_cache).
-        self._tokenize_cached = lru_cache(maxsize=_TOKENIZE_CACHE_SIZE)(self.tokenizer.tokenize)
+        self._default_tokenize_cached = _TokenizeCache(
+            self.tokenizer, maxsize=_TOKENIZE_CACHE_SIZE
+        )
+        self._tokenize_cached = self._default_tokenize_cached
 
     def change_mode(self, is_training: bool):
         """Switch between training and inference mode."""
@@ -677,9 +720,52 @@ class SchemaTransformer:
             raise ValueError(f"unknown error_policy {error_policy!r}")
 
         transformed_records = []
+        # For inference batches where many records share the same schema object
+        # (e.g., batch_extract broadcasting one schema across all texts), cache
+        # schema processing & schema-prefix tokenization per schema object id.
+        use_fast_inference = (
+            not self.is_training
+            and not build_targets
+            and self.token_pooling == "first"
+            and self._tokenize_cached is self._default_tokenize_cached
+            and "_transform_record" not in self.__dict__
+            and type(self)._transform_record is SchemaTransformer._transform_record
+        )
+        schema_cache: Dict[int, Any] = {}
+        kept_refs: List[Any] = []
 
-        for text, schema in batch:
-            schema = self._resolve_schema(schema)
+        for text, raw_schema in batch:
+            schema = self._resolve_schema(raw_schema)
+            if use_fast_inference and isinstance(schema, dict):
+                sid = id(schema)
+                cached_schema = schema_cache.get(sid)
+                try:
+                    if cached_schema is None:
+                        kept_refs.append(schema)
+                        cached_schema = self._prepare_inference_schema(schema)
+                        if cached_schema is not None:
+                            schema_cache[sid] = cached_schema
+                    if cached_schema is not None:
+                        transformed = self._transform_record_fast_inference(
+                            text, cached_schema, max_len=max_len
+                        )
+                        transformed_records.append(transformed)
+                        continue
+                except Exception as exc:
+                    if error_policy == "raise":
+                        raise
+                    if error_policy == "skip":
+                        continue
+                    logger.warning(
+                        "record failed to transform (%s: %s); substituting a "
+                        "fallback record with no gold targets (error_policy=%r)",
+                        type(exc).__name__,
+                        exc,
+                        error_policy,
+                    )
+                    transformed_records.append(self._create_fallback_record(text, schema))
+                    continue
+
             record = {"text": text, "schema": copy.deepcopy(schema)}
 
             try:
@@ -706,6 +792,203 @@ class SchemaTransformer:
                 transformed_records.append(self._create_fallback_record(text, schema))
 
         return self._pad_batch(transformed_records)
+
+    def _split_text_lists(
+        self, text: str, caller_len: int
+    ) -> Tuple[List[str], List[int], List[int]]:
+        """Split text into parallel (tokens, starts, ends) lists with end clamped."""
+        splitter = self.word_splitter
+        split_lists = getattr(splitter, "split_lists", None)
+        if split_lists is not None:
+            text_tokens, start_idx_map, end_idx_map = split_lists(text, True)
+            if end_idx_map and end_idx_map[-1] > caller_len:
+                # Only trailing tokens can exceed caller_len (when _normalize_text added ".")
+                for idx in range(len(end_idx_map) - 1, -1, -1):
+                    if end_idx_map[idx] > caller_len:
+                        end_idx_map[idx] = caller_len
+                    else:
+                        break
+            return text_tokens, start_idx_map, end_idx_map
+
+        text_tokens = []
+        start_idx_map = []
+        end_idx_map = []
+        for tkn, start, end in splitter(text, lower=True):
+            text_tokens.append(tkn)
+            start_idx_map.append(start)
+            end_idx_map.append(end if end <= caller_len else caller_len)
+        return text_tokens, start_idx_map, end_idx_map
+
+    def _prepare_inference_schema(self, schema: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Pre-process and pre-tokenize an inference-only schema once per batch.
+
+        Returns None if the schema contains non-empty gold values that must be
+        resolved against each sample's text.
+        """
+        prefix = self._build_classification_prefix(schema)
+        if prefix:
+            working_schema = copy.deepcopy(schema)
+            original_schema = copy.deepcopy(schema)
+            self._wrap_classification_fields(working_schema, prefix)
+        else:
+            working_schema = copy.deepcopy(schema)
+            original_schema = schema
+
+        processed = self._infer_from_json(working_schema)
+
+        # Build text-independent placeholder outputs; bail out to general path
+        # if any task carries real non-empty gold annotations.
+        structure_labels: List[Any] = []
+        schema_tokens_list: List[List[str]] = []
+        task_types: List[str] = []
+
+        for schema_tokens, task_type, struct_label in zip(
+            processed["schemas"], processed["task_types"], processed["structure_labels"]
+        ):
+            if task_type != "classifications":
+                count, spans = struct_label
+                transformed = []
+                for span in spans:
+                    positions = []
+                    for element in span:
+                        if element == "":
+                            positions.append([(-1, -1)])
+                        elif isinstance(element, list) and not element:
+                            positions.append([])
+                        else:
+                            # Non-empty gold value depends on sample text
+                            return None
+                    transformed.append(positions)
+                structure_labels.append([count, transformed])
+            else:
+                cls_item = next(
+                    (
+                        c
+                        for c in working_schema["classifications"]
+                        if schema_tokens[2].startswith(c["task"])
+                    ),
+                    None,
+                )
+                if cls_item is None:
+                    raise ValueError(f"Missing classification for: {schema_tokens[2]}")
+                structure_labels.append([0] * len(cls_item["labels"]))
+            schema_tokens_list.append(schema_tokens)
+            task_types.append(task_type)
+
+        # Pre-tokenize schema prefix + [SEP_TEXT] + classification prefix (if any) once!
+        token_id_cache = self._token_id_cache
+        get_ids = self._default_tokenize_cached.get_ids
+
+        prefix_ids: List[int] = []
+        schema_special_positions: List[List[int]] = [[] for _ in range(len(schema_tokens_list))]
+        sep_struct_ids = token_id_cache[self.SEP_STRUCT]
+        sep_text_ids = token_id_cache[self.SEP_TEXT]
+
+        for schema_idx, struct in enumerate(schema_tokens_list):
+            if schema_idx > 0:
+                prefix_ids.extend(sep_struct_ids)
+            struct_len = len(struct)
+            for local_idx, token in enumerate(struct):
+                is_marker = (local_idx == 1 and struct_len > 1) or (
+                    local_idx >= 4 and local_idx < struct_len - 2 and (local_idx & 1) == 0
+                )
+                if is_marker:
+                    schema_special_positions[schema_idx].append(len(prefix_ids))
+                sub_ids = token_id_cache.get(token)
+                if sub_ids is None:
+                    sub_ids = get_ids(token)
+                if sub_ids:
+                    prefix_ids.extend(sub_ids)
+
+        prefix_ids.extend(sep_text_ids)
+
+        # Pre-tokenize classification prefix tokens (which precede text tokens)
+        cls_prefix_ids: List[int] = []
+        cls_prefix_word_positions: List[int] = []
+        base_pos = len(prefix_ids)
+        for token in prefix:
+            cls_prefix_word_positions.append(base_pos + len(cls_prefix_ids))
+            sub_ids = token_id_cache.get(token)
+            if sub_ids is None:
+                sub_ids = get_ids(token)
+            if sub_ids:
+                cls_prefix_ids.extend(sub_ids)
+        prefix_ids.extend(cls_prefix_ids)
+
+        return {
+            "prefix": prefix,
+            "schema_tokens_list": schema_tokens_list,
+            "task_types": task_types,
+            "structure_labels": structure_labels,
+            "original_schema": original_schema,
+            "prefix_ids": prefix_ids,
+            "cls_prefix_word_positions": cls_prefix_word_positions,
+            "schema_special_positions": schema_special_positions,
+        }
+
+    def _transform_record_fast_inference(
+        self,
+        caller_text: str,
+        cached_schema: Dict[str, Any],
+        max_len: Optional[int] = None,
+    ) -> TransformedRecord:
+        """Fast inference transform reusing pre-tokenized schema prefix."""
+        model_text = self._normalize_text(caller_text)
+        caller_len = len(caller_text)
+
+        text_tokens, start_idx_map, end_idx_map = self._split_text_lists(
+            model_text, caller_len
+        )
+        if max_len is not None and len(text_tokens) > max_len:
+            text_tokens = text_tokens[:max_len]
+            start_idx_map = start_idx_map[:max_len]
+            end_idx_map = end_idx_map[:max_len]
+
+        token_id_cache_get = self._token_id_cache.get
+        get_ids = self._default_tokenize_cached.get_ids
+
+        input_ids = list(cached_schema["prefix_ids"])
+        pos = len(input_ids)
+        text_word_first_positions = list(cached_schema["cls_prefix_word_positions"])
+        append_pos = text_word_first_positions.append
+        extend_ids = input_ids.extend
+
+        for tok in text_tokens:
+            append_pos(pos)
+            sub_ids = token_id_cache_get(tok)
+            if sub_ids is None:
+                sub_ids = get_ids(tok)
+            n_sub = len(sub_ids)
+            if n_sub == 1:
+                input_ids.append(sub_ids[0])
+                pos += 1
+            elif n_sub > 1:
+                extend_ids(sub_ids)
+                pos += n_sub
+            else:
+                logger.warning(
+                    "text word %r produced no subwords; inserting a placeholder "
+                    "to preserve word/embedding alignment",
+                    tok,
+                )
+
+        prefix = cached_schema["prefix"]
+        full_text_tokens = prefix + text_tokens if prefix else text_tokens
+
+        return TransformedRecord(
+            input_ids=input_ids,
+            mapped_indices=[],
+            schema_tokens_list=cached_schema["schema_tokens_list"],
+            text_tokens=full_text_tokens,
+            structure_labels=cached_schema["structure_labels"],
+            task_types=cached_schema["task_types"],
+            start_token_idx=start_idx_map,
+            end_token_idx=end_idx_map,
+            text=caller_text,
+            schema=cached_schema["original_schema"],
+            text_word_first_positions=text_word_first_positions,
+            schema_special_positions=cached_schema["schema_special_positions"],
+        )
 
     def _transform_record(
         self,
@@ -741,13 +1024,9 @@ class SchemaTransformer:
             self._wrap_classification_fields(schema, prefix)
 
         # Tokenize text
-        text_tokens = []
-        start_idx_map = []
-        end_idx_map = []
-        for tkn, start, end in self.word_splitter(model_text, lower=True):
-            text_tokens.append(tkn)
-            start_idx_map.append(start)
-            end_idx_map.append(min(end, caller_len))
+        text_tokens, start_idx_map, end_idx_map = self._split_text_lists(
+            model_text, caller_len
+        )
 
         char_limit = None
         if max_len is not None and len(text_tokens) > max_len:
@@ -801,29 +1080,42 @@ class SchemaTransformer:
         max_len = max(len(r.input_ids) for r in records)
         batch_size = len(records)
 
-        # Pre-allocate tensors
+        # Pre-allocate tensors and pack in C++ when available
         input_ids = torch.zeros((batch_size, max_len), dtype=torch.long)
         attention_mask = torch.zeros((batch_size, max_len), dtype=torch.long)
-        original_lengths = []
+        original_lengths = [len(rec.input_ids) for rec in records]
 
-        for i, rec in enumerate(records):
-            seq_len = len(rec.input_ids)
-            input_ids[i, :seq_len] = torch.tensor(rec.input_ids, dtype=torch.long)
-            attention_mask[i, :seq_len] = 1
-            original_lengths.append(seq_len)
+        if FAST_CORE is not None and max_len > 0:
+            FAST_CORE.pack_int64_2d(
+                [rec.input_ids for rec in records],
+                input_ids.numpy(),
+                attention_mask.numpy(),
+            )
+        else:
+            for i, rec in enumerate(records):
+                seq_len = original_lengths[i]
+                input_ids[i, :seq_len] = torch.tensor(rec.input_ids, dtype=torch.long)
+                attention_mask[i, :seq_len] = 1
 
         # Pad text word routing indices
         text_word_counts = [len(r.text_word_first_positions) for r in records]
         max_words = max(text_word_counts) if text_word_counts else 0
         text_word_indices = torch.zeros((batch_size, max_words), dtype=torch.long)
         text_word_mask = torch.zeros((batch_size, max_words), dtype=torch.bool)
-        for i, rec in enumerate(records):
-            n = text_word_counts[i]
-            if n > 0:
-                text_word_indices[i, :n] = torch.tensor(
-                    rec.text_word_first_positions, dtype=torch.long
-                )
-                text_word_mask[i, :n] = True
+        if FAST_CORE is not None and max_words > 0:
+            FAST_CORE.pack_int64_2d(
+                [rec.text_word_first_positions for rec in records],
+                text_word_indices.numpy(),
+                text_word_mask.numpy(),
+            )
+        else:
+            for i, rec in enumerate(records):
+                n = text_word_counts[i]
+                if n > 0:
+                    text_word_indices[i, :n] = torch.tensor(
+                        rec.text_word_first_positions, dtype=torch.long
+                    )
+                    text_word_mask[i, :n] = True
 
         query_routes = []
         cls_routes = []
