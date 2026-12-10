@@ -1726,29 +1726,37 @@ class SchemaTransformer:
         self, token_embeddings: torch.Tensor, batch: PreprocessedBatch
     ) -> Tuple[List[torch.Tensor], List[List[torch.Tensor]]]:
         """Fast path: use precomputed gather indices (first pooling only)."""
-        all_token_embs = []
-        all_schema_embs = []
+        batch_size = len(batch)
         hidden = token_embeddings.shape[-1]
+        seq_len = token_embeddings.shape[1]
         device = token_embeddings.device
 
-        for i in range(len(batch)):
-            n_words = batch.text_word_counts[i]
+        # Single batched gather for all text words across the entire batch.
+        if batch.text_word_indices.shape[1] > 0 and seq_len > 0:
+            safe_idx = batch.text_word_indices.clamp(0, seq_len - 1)
+            gathered_words = token_embeddings.gather(
+                1, safe_idx.unsqueeze(-1).expand(-1, -1, hidden)
+            )
+            all_token_embs = [
+                gathered_words[i, : batch.text_word_counts[i]]
+                if batch.text_word_counts[i] > 0
+                else torch.empty(0, hidden, device=device, dtype=token_embeddings.dtype)
+                for i in range(batch_size)
+            ]
+        else:
+            all_token_embs = [
+                torch.empty(0, hidden, device=device, dtype=token_embeddings.dtype)
+                for _ in range(batch_size)
+            ]
 
-            if n_words > 0:
-                indices = batch.text_word_indices[i, :n_words]  # (n_words,)
-                # Single gather for all text word embeddings
-                word_embs = token_embeddings[i, indices]  # (n_words, hidden)
-            else:
-                word_embs = torch.empty(0, hidden, device=device, dtype=token_embeddings.dtype)
-
-            all_token_embs.append(word_embs)
-
-            # Schema embeddings — small loop (typically 1-3 schemas, 3-6 tokens each)
-            schema_embs = []
-            for j in range(batch.schema_counts[i]):
-                s_positions = batch.schema_special_indices[i][j]
-                schema_embs.append([token_embeddings[i, pos] for pos in s_positions])
-            all_schema_embs.append(schema_embs)
+        # Schema embeddings: zero-copy GPU views without host-to-device index transfers.
+        all_schema_embs = [
+            [
+                [token_embeddings[i, pos] for pos in batch.schema_special_indices[i][j]]
+                for j in range(batch.schema_counts[i])
+            ]
+            for i in range(batch_size)
+        ]
 
         return all_token_embs, all_schema_embs
 

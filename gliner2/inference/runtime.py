@@ -527,12 +527,48 @@ class ExtractorRuntimeMixin:
         value_tensors: List[torch.Tensor] = []
         value_offset = 0
 
+        # GPU-side sparse span thresholding: accumulate boolean hit masks and
+        # scores across all standard span tasks so a single nonzero() + D2H copy
+        # transfers only the surviving hits instead of the full [B, F, L, W] grid.
+        sparse_masks: List[torch.Tensor] = []
+        sparse_scores: List[torch.Tensor] = []
+        sparse_bounds: List[Tuple[int, int, int, int, int, int]] = []  # (rec_idx, start_off, end_off, C, F, L, W) -> stored cleanly
+        sparse_offset = 0
+
         def pack_tensor(record: Dict[str, Any], key: str, value: torch.Tensor) -> None:
             nonlocal value_offset
             element_count = value.numel()
             record[key] = (value_offset, element_count, value.shape)
             value_tensors.append(value.reshape(-1))
             value_offset += element_count
+
+        def resolve_field_thresholds(
+            schema_name: str,
+            task_type: str,
+            field_names: List[str],
+            metadata: Dict[str, Any],
+        ) -> List[float]:
+            if schema_name == "entities":
+                ent_meta = metadata.get("entity_metadata", {})
+                return [
+                    float(ent_meta[f]["threshold"])
+                    if f in ent_meta and ent_meta[f].get("threshold") is not None
+                    else float(threshold)
+                    for f in field_names
+                ]
+            if task_type == "relations":
+                rel_meta = metadata.get("relation_metadata", {}).get(schema_name, {})
+                mt = rel_meta.get("threshold")
+                rt = float(mt) if mt is not None else float(threshold)
+                return [rt] * len(field_names)
+            fld_meta = metadata.get("field_metadata", {})
+            return [
+                float(fld_meta[f"{schema_name}.{f}"]["threshold"])
+                if f"{schema_name}.{f}" in fld_meta
+                and fld_meta[f"{schema_name}.{f}"].get("threshold") is not None
+                else float(threshold)
+                for f in field_names
+            ]
 
         for sample_index in range(len(batch)):
             schema = batch.original_schemas[sample_index]
@@ -542,6 +578,8 @@ class ExtractorRuntimeMixin:
                     for field_name, field_value in fields.items():
                         if isinstance(field_value, dict) and "choices" in field_value:
                             cls_fields[f"{parent}.{field_name}"] = field_value["choices"]
+
+            text_len = len(batch.start_mappings[sample_index])
 
             for task_index, (schema_tokens, task_type) in enumerate(
                 zip(
@@ -559,9 +597,9 @@ class ExtractorRuntimeMixin:
                 schema_name = self._schema_result_name(
                     schema_tokens, task_type, metadata_list[sample_index]
                 )
-                embs = torch.stack(all_schema_embs[sample_index][task_index])
 
                 if task_type == "classifications":
+                    embs = torch.stack(all_schema_embs[sample_index][task_index])
                     computed = self._compute_classification_probabilities(
                         schema, embs, schema_tokens
                     )
@@ -612,14 +650,89 @@ class ExtractorRuntimeMixin:
                 record["has_logits"] = raw_logits is not None
 
                 if predicted_count > 0 and raw_logits is not None:
-                    pack_tensor(record, "span_scores", torch.sigmoid(raw_logits))
-                    if (
+                    has_attributes = bool(
                         schema_name == "entities"
                         and metadata_list[sample_index].get("entity_attribute_groups")
-                    ):
-                        pack_tensor(record, "raw_logits", raw_logits)
+                    )
+                    has_choices = bool(
+                        task_type == "json_structures"
+                        and any(f"{schema_name}.{f}" in cls_fields for f in field_names)
+                    )
+                    can_sparse = (
+                        not has_attributes
+                        and not has_choices
+                        and text_len > 0
+                        and raw_logits.ndim == 4
+                        and raw_logits.shape[1] == len(field_names)
+                        and raw_logits.shape[2] >= text_len
+                    )
+                    if can_sparse:
+                        c_eff = 1 if schema_name == "entities" else min(predicted_count, raw_logits.shape[0])
+                        scores_gpu = torch.sigmoid(raw_logits[:c_eff, :, -text_len:, :])
+                        f_thresholds = resolve_field_thresholds(
+                            schema_name, task_type, field_names, metadata_list[sample_index]
+                        )
+                        t0 = f_thresholds[0]
+                        if all(t == t0 for t in f_thresholds):
+                            mask_gpu = scores_gpu >= t0
+                        else:
+                            t_vec = torch.tensor(
+                                f_thresholds, dtype=scores_gpu.dtype, device=scores_gpu.device
+                            ).view(1, -1, 1, 1)
+                            mask_gpu = scores_gpu >= t_vec
+                        flat_s = scores_gpu.reshape(-1)
+                        flat_m = mask_gpu.reshape(-1)
+                        numel = flat_s.numel()
+                        rec_idx = len(records)
+                        sparse_scores.append(flat_s)
+                        sparse_masks.append(flat_m)
+                        record["sparse_shape"] = (
+                            sparse_offset,
+                            sparse_offset + numel,
+                            int(scores_gpu.shape[0]),
+                            int(scores_gpu.shape[1]),
+                            int(scores_gpu.shape[2]),
+                            int(scores_gpu.shape[3]),
+                        )
+                        sparse_bounds.append((rec_idx, sparse_offset, sparse_offset + numel))
+                        sparse_offset += numel
+                    else:
+                        pack_tensor(record, "span_scores", torch.sigmoid(raw_logits))
+                        if has_attributes:
+                            pack_tensor(record, "raw_logits", raw_logits)
 
                 records.append(record)
+
+        # Single D2H transfer for sparse span hits across the whole batch
+        sparse_hits_by_record: Dict[int, Dict[Tuple[int, int], List[Tuple[int, int, float]]]] = {}
+        if sparse_masks:
+            all_mask = torch.cat(sparse_masks)
+            all_scores = torch.cat(sparse_scores)
+            hit_flat = all_mask.nonzero(as_tuple=False).squeeze(-1)
+            if hit_flat.numel() > 0:
+                hit_vals = all_scores[hit_flat].float()
+                hit_idx_list = hit_flat.cpu().tolist()
+                hit_val_list = hit_vals.cpu().tolist()
+                # Linear two-pointer scan since hit_idx_list is strictly sorted
+                b_ptr = 0
+                n_bounds = len(sparse_bounds)
+                for flat_pos, conf in zip(hit_idx_list, hit_val_list):
+                    while b_ptr < n_bounds and flat_pos >= sparse_bounds[b_ptr][2]:
+                        b_ptr += 1
+                    rec_idx, start_off, _ = sparse_bounds[b_ptr]
+                    _, _, _, f_dim, l_dim, w_dim = records[rec_idx]["sparse_shape"]
+                    local = flat_pos - start_off
+                    lw = l_dim * w_dim
+                    flw = f_dim * lw
+                    inst = local // flw
+                    rem = local - inst * flw
+                    fidx = rem // lw
+                    rem2 = rem - fidx * lw
+                    start = rem2 // w_dim
+                    width = rem2 - start * w_dim
+                    sparse_hits_by_record.setdefault(rec_idx, {}).setdefault(
+                        (inst, fidx), []
+                    ).append((start, width, conf))
 
         packed_values = (
             torch.cat(value_tensors).cpu() if value_tensors else torch.empty(0)
@@ -631,7 +744,7 @@ class ExtractorRuntimeMixin:
             return packed_values[offset : offset + element_count].reshape(shape)
 
         results: List[Dict[str, Any]] = [{} for _ in range(len(batch))]
-        for record in records:
+        for rec_idx, record in enumerate(records):
             sample_index = record["sample_index"]
             schema_name = record["schema_name"]
             if record["kind"] == "classification":
@@ -656,6 +769,24 @@ class ExtractorRuntimeMixin:
                     results[sample_index][schema_name] = []
                 else:
                     results[sample_index][schema_name] = {}
+                continue
+
+            if "sparse_shape" in record:
+                self._decode_sparse_span_hits(
+                    results[sample_index],
+                    schema_name,
+                    task_type,
+                    record["field_names"],
+                    sparse_hits_by_record.get(rec_idx, {}),
+                    predicted_count,
+                    len(batch.start_mappings[sample_index]),
+                    batch.original_texts[sample_index],
+                    batch.start_mappings[sample_index],
+                    batch.end_mappings[sample_index],
+                    metadata_list[sample_index],
+                    include_confidence,
+                    include_spans,
+                )
                 continue
 
             span_scores = unpack_tensor(record["span_scores"])
@@ -685,6 +816,206 @@ class ExtractorRuntimeMixin:
             )
 
         return results
+
+    def _decode_sparse_span_hits(
+        self,
+        results: Dict[str, Any],
+        schema_name: str,
+        task_type: str,
+        field_names: List[str],
+        hits_by_inst_field: Dict[Tuple[int, int], List[Tuple[int, int, float]]],
+        predicted_count: int,
+        text_len: int,
+        text: str,
+        start_map: List[int],
+        end_map: List[int],
+        metadata: Dict[str, Any],
+        include_confidence: bool,
+        include_spans: bool,
+    ) -> None:
+        """Decode pre-thresholded GPU span hits into public extraction results."""
+        overlap_policy = self._metadata_overlap_policy(metadata)
+
+        def hits_to_spans(
+            raw_hits: List[Tuple[int, int, float]]
+        ) -> List[Tuple[str, float, int, int]]:
+            spans: List[Tuple[str, float, int, int]] = []
+            for start, width, conf in raw_hits:
+                end = start + width + 1
+                if 0 <= start < text_len and end <= text_len:
+                    try:
+                        char_start = start_map[start]
+                        char_end = end_map[end - 1]
+                        text_span = text[char_start:char_end].strip()
+                    except (IndexError, KeyError):
+                        continue
+                    if text_span:
+                        spans.append((text_span, conf, char_start, char_end))
+            return spans
+
+        field_to_idx = {fname: idx for idx, fname in enumerate(field_names)}
+
+        if schema_name == "entities":
+            entity_results: OrderedDict[str, Any] = OrderedDict()
+            ent_meta_map = metadata.get("entity_metadata", {})
+            for name in metadata.get("entity_order", field_names):
+                idx = field_to_idx.get(name)
+                if idx is None:
+                    continue
+                meta = ent_meta_map.get(name, {})
+                dtype = meta.get("dtype", "list")
+                validators = meta.get("validators", [])
+                spans = hits_to_spans(hits_by_inst_field.get((0, idx), []))
+                if validators:
+                    spans = [
+                        s for s in spans if all(v.validate(s[0]) for v in validators)
+                    ]
+                spans = finalize_spans(
+                    spans, dtype=dtype, overlap_policy=overlap_policy
+                )
+                if dtype == "list":
+                    entity_results[name] = self._format_spans(
+                        spans, include_confidence, include_spans, already_finalized=True
+                    )
+                elif spans:
+                    text_val, conf, char_start, char_end = spans[0]
+                    if include_spans and include_confidence:
+                        entity_results[name] = {
+                            "text": text_val,
+                            "confidence": conf,
+                            "start": char_start,
+                            "end": char_end,
+                        }
+                    elif include_spans:
+                        entity_results[name] = {
+                            "text": text_val,
+                            "start": char_start,
+                            "end": char_end,
+                        }
+                    elif include_confidence:
+                        entity_results[name] = {"text": text_val, "confidence": conf}
+                    else:
+                        entity_results[name] = text_val
+                else:
+                    entity_results[name] = (
+                        "" if not include_spans and not include_confidence else None
+                    )
+            results[schema_name] = [entity_results] if entity_results else []
+            return
+
+        if task_type == "relations":
+            ordered_fields = metadata.get("field_orders", {}).get(schema_name, field_names)
+            instances = []
+            for inst in range(predicted_count):
+                values = []
+                field_data = []
+                for fname in ordered_fields:
+                    fidx = field_to_idx.get(fname)
+                    if fidx is None:
+                        continue
+                    spans = finalize_spans(
+                        hits_to_spans(hits_by_inst_field.get((inst, fidx), [])),
+                        overlap_policy=overlap_policy,
+                    )
+                    if spans:
+                        text_val, conf, char_start, char_end = spans[0]
+                        values.append(text_val)
+                        field_data.append(
+                            {
+                                "text": text_val,
+                                "confidence": conf,
+                                "start": char_start,
+                                "end": char_end,
+                            }
+                        )
+                    else:
+                        values.append(None)
+                        field_data.append(None)
+                if len(values) == 2 and values[0] and values[1]:
+                    if include_spans and include_confidence:
+                        instances.append({"head": field_data[0], "tail": field_data[1]})
+                    elif include_spans:
+                        instances.append(
+                            {
+                                "head": {
+                                    "text": field_data[0]["text"],
+                                    "start": field_data[0]["start"],
+                                    "end": field_data[0]["end"],
+                                },
+                                "tail": {
+                                    "text": field_data[1]["text"],
+                                    "start": field_data[1]["start"],
+                                    "end": field_data[1]["end"],
+                                },
+                            }
+                        )
+                    elif include_confidence:
+                        instances.append(
+                            {
+                                "head": {
+                                    "text": field_data[0]["text"],
+                                    "confidence": field_data[0]["confidence"],
+                                },
+                                "tail": {
+                                    "text": field_data[1]["text"],
+                                    "confidence": field_data[1]["confidence"],
+                                },
+                            }
+                        )
+                    else:
+                        instances.append((values[0], values[1]))
+            results[schema_name] = instances
+            return
+
+        # json_structures without choices
+        ordered_fields = metadata.get("field_orders", {}).get(schema_name, field_names)
+        fld_meta_map = metadata.get("field_metadata", {})
+        instances = []
+        for inst in range(predicted_count):
+            instance: OrderedDict[str, Any] = OrderedDict()
+            for fname in ordered_fields:
+                fidx = field_to_idx.get(fname)
+                if fidx is None:
+                    continue
+                meta = fld_meta_map.get(f"{schema_name}.{fname}", {})
+                dtype = meta.get("dtype", "list")
+                validators = meta.get("validators", [])
+                spans = hits_to_spans(hits_by_inst_field.get((inst, fidx), []))
+                if validators:
+                    spans = [
+                        s for s in spans if all(v.validate(s[0]) for v in validators)
+                    ]
+                spans = finalize_spans(
+                    spans, dtype=dtype, overlap_policy=overlap_policy
+                )
+                if dtype == "list":
+                    instance[fname] = self._format_spans(
+                        spans, include_confidence, include_spans, already_finalized=True
+                    )
+                elif spans:
+                    text_val, conf, char_start, char_end = spans[0]
+                    if include_spans and include_confidence:
+                        instance[fname] = {
+                            "text": text_val,
+                            "confidence": conf,
+                            "start": char_start,
+                            "end": char_end,
+                        }
+                    elif include_spans:
+                        instance[fname] = {
+                            "text": text_val,
+                            "start": char_start,
+                            "end": char_end,
+                        }
+                    elif include_confidence:
+                        instance[fname] = {"text": text_val, "confidence": conf}
+                    else:
+                        instance[fname] = text_val
+                else:
+                    instance[fname] = None
+            if any(v is not None and v != [] for v in instance.values()):
+                instances.append(instance)
+        results[schema_name] = instances
 
     def _compute_direct_span_logits_batched(
         self,
@@ -744,10 +1075,13 @@ class ExtractorRuntimeMixin:
             counts = iter(())
 
         # Build count-aware structural queries and concatenate them by sample.
+        # Group by field count M to run count_embed in batched GPU calls instead
+        # of one sequential call per (sample, task).
         query_chunks: List[List[torch.Tensor]] = [[] for _ in range(batch_size)]
         query_slices: Dict[Tuple[int, int], Tuple[int, int, int, int]] = {}
         query_offsets = [0] * batch_size
 
+        active_items = []
         for sample_idx, task_idx, embs in count_records:
             if batch.task_types[sample_idx][task_idx] == "entities":
                 pred_count = 1
@@ -756,9 +1090,39 @@ class ExtractorRuntimeMixin:
             pred_counts[sample_idx][task_idx] = pred_count
             if pred_count <= 0:
                 continue
+            field_embs = embs[1:]
+            if field_embs.numel() == 0:
+                continue
+            active_items.append((sample_idx, task_idx, field_embs, pred_count))
 
-            struct_proj = self.count_embed(embs[1:], pred_count)
-            if struct_proj.numel() == 0:
+        struct_projs: List[Optional[torch.Tensor]] = [None] * len(active_items)
+        count_embed_orig = (
+            getattr(self.count_embed, "_orig_mod", self.count_embed) if active_items else None
+        )
+        can_batch_count_embed = hasattr(count_embed_orig, "forward_batched")
+        if can_batch_count_embed and len(active_items) > 1:
+            groups_by_m: Dict[int, List[int]] = {}
+            for item_idx, (_, _, field_embs, _) in enumerate(active_items):
+                groups_by_m.setdefault(field_embs.shape[0], []).append(item_idx)
+
+            for m_size, item_indices in groups_by_m.items():
+                if len(item_indices) == 1:
+                    idx0 = item_indices[0]
+                    _, _, field_embs, eff_c = active_items[idx0]
+                    struct_projs[idx0] = self.count_embed(field_embs, eff_c)
+                else:
+                    max_c = max(active_items[i][3] for i in item_indices)
+                    stacked = torch.stack([active_items[i][2] for i in item_indices], dim=0)
+                    batched_out = count_embed_orig.forward_batched(stacked, max_c)
+                    for g_pos, idx_i in enumerate(item_indices):
+                        eff_c = active_items[idx_i][3]
+                        struct_projs[idx_i] = batched_out[g_pos, :eff_c]
+        else:
+            for item_idx, (_, _, field_embs, eff_c) in enumerate(active_items):
+                struct_projs[item_idx] = self.count_embed(field_embs, eff_c)
+
+        for (sample_idx, task_idx, _, _), struct_proj in zip(active_items, struct_projs):
+            if struct_proj is None or struct_proj.numel() == 0:
                 continue
 
             count_dim, field_dim, hidden = struct_proj.shape

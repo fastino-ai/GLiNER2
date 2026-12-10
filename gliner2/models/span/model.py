@@ -591,6 +591,22 @@ class SpanExtractorModel(BaseExtractorModel):
         batch_size = len(token_embs_list)
         hidden = token_embs_list[0].shape[-1]
 
+        # On skewed / mixed-length inference batches where padding waste is high,
+        # pack valid tokens instead of materializing [B, max_L, W, 4H] over padding.
+        total_tokens = sum(text_lengths)
+        padded_tokens_count = batch_size * max_text_len
+        if (
+            not self.training
+            and batch_size > 1
+            and max_text_len > 0
+            and padded_tokens_count > 0
+            and total_tokens < int(0.65 * padded_tokens_count)
+            and hasattr(self.span_rep, "score_queries_packed")
+        ):
+            return self.span_rep.score_queries_packed(
+                token_embs_list, query_embs_list, mask_invalid=mask_invalid
+            )
+
         padded_tokens = torch.zeros(
             batch_size, max_text_len, hidden, device=device, dtype=dtype
         )
