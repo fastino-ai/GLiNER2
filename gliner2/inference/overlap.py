@@ -161,37 +161,49 @@ def resolve_overlaps(
         bisect.bisect_right(ends, int(start(item)), 0, index) - 1
         for index, (_, item) in enumerate(by_end)
     ]
-    best: List[tuple[float, tuple[int, ...]]] = [(0.0, ())]
+    # Each state holds its score, span count, last row, and predecessor state.
+    best = [(0.0, 0, None, None)]
 
-    def selection_key(selection: tuple[int, ...]):
-        rows = [by_end[index] for index in selection]
-        return tuple(rank_key(row) for row in sorted(rows, key=rank_key))
+    def selected_rows(state):
+        rows = []
+        while state[1]:
+            rows.append(state[2])
+            state = state[3]
+        rows.reverse()
+        return rows
 
-    for index, (_, item) in enumerate(by_end):
-        previous_score, previous_selection = best[predecessors[index] + 1]
+    def selection_key(state):
+        rows = selected_rows(state)
+        rows.sort(key=rank_key)
+        return tuple(rank_key(row) for row in rows)
+
+    for index, row in enumerate(by_end):
+        previous = best[predecessors[index] + 1]
         with_item = (
-            previous_score + float(score(item)),
-            previous_selection + (index,),
+            previous[0] + float(score(row[1])),
+            previous[1] + 1,
+            row,
+            previous,
         )
         without_item = best[index]
         if with_item[0] > without_item[0]:
             best.append(with_item)
         elif with_item[0] < without_item[0]:
             best.append(without_item)
-        elif len(with_item[1]) > len(without_item[1]):
+        elif with_item[1] > without_item[1]:
             # Missing confidences are represented as zero during chunk merge;
             # keep the largest compatible set instead of selecting nothing.
             best.append(with_item)
-        elif len(with_item[1]) < len(without_item[1]):
+        elif with_item[1] < without_item[1]:
             best.append(without_item)
         else:
             best.append(
                 with_item
-                if selection_key(with_item[1]) < selection_key(without_item[1])
+                if selection_key(with_item) < selection_key(without_item)
                 else without_item
             )
 
-    selected = [by_end[index] for index in best[-1][1]]
+    selected = selected_rows(best[-1])
     selected.sort(key=rank_key)
     return [item for _, item in selected]
 
