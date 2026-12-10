@@ -111,6 +111,7 @@ def test_from_pretrained_threads_flashdeberta_option(
         tokenizer=None,
         use_flashdeberta=None,
         word_splitter=None,
+        trust_remote_code=False,
     ):
         torch.nn.Module.__init__(self)
         self.config = received_config
@@ -118,6 +119,7 @@ def test_from_pretrained_threads_flashdeberta_option(
             encoder_config=encoder_config,
             tokenizer=tokenizer,
             use_flashdeberta=use_flashdeberta,
+            trust_remote_code=trust_remote_code,
         )
 
     monkeypatch.setattr(model_class, "__init__", fake_init)
@@ -147,4 +149,5 @@ def test_from_pretrained_threads_flashdeberta_option(
         "encoder_config": "encoder-config",
         "tokenizer": "tokenizer",
         "use_flashdeberta": True,
+        "trust_remote_code": False,
     }
