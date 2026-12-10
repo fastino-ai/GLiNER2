@@ -37,11 +37,14 @@ from gliner2.models.base import (
 )
 from gliner2.models.loading import (
     apply_post_load_options,
+    can_use_meta_init,
     checkpoint_file,
     load_checkpoint_state_dict,
+    materialize_meta_buffers,
     pop_attention_backend,
     pop_disentangled_flash_options,
     reconcile_encoder_embeddings,
+    resolve_safetensors_device,
     split_load_kwargs,
 )
 from gliner2.models.boundary.encoding import BoundaryEncoder, BoundaryEncoding
@@ -2343,32 +2346,68 @@ class BoundaryExtractorModel(BaseExtractorModel):
                 str(repo_or_dir), str(hub_kwargs["subfolder"])
             )
         tokenizer = load_extractor_tokenizer(tokenizer_source)
-        model = cls(
-            config,
-            encoder_config=encoder_config,
-            tokenizer=tokenizer,
-            use_flashdeberta=use_flashdeberta,
-            word_splitter=word_splitter,
-        )
+        load_device = resolve_safetensors_device(map_location)
+        if load_device != "cpu":
+            try:
+                state_dict = load_checkpoint_state_dict(
+                    repo_or_dir, hub_kwargs, device=load_device
+                )
+            except TypeError:
+                state_dict = load_checkpoint_state_dict(repo_or_dir, hub_kwargs)
+        else:
+            state_dict = load_checkpoint_state_dict(repo_or_dir, hub_kwargs)
 
-        state_dict = load_checkpoint_state_dict(repo_or_dir, hub_kwargs)
-        reconcile_encoder_embeddings(model, state_dict)
-        try:
-            model.load_state_dict(state_dict)
-        except RuntimeError as exc:
-            raise RuntimeError(
-                f"Checkpoint at {repo_or_dir!r} does not match this model's "
-                "boundary-head configuration. Parameter-changing flags such as "
-                "enable_span_content, enable_rotary_endpoints, "
-                "boundary_attention_layers, query_conditioned_inside_weight, "
-                "endpoint_difference_features, multihead_pair_compat_heads, "
-                "candidate_pool, pool_boundary_top_k, pool_size, "
-                "candidate_attention_layers, candidate_attention_heads, "
-                "query_attention_layers, "
-                "enable_abstention, enable_count_head, enable_records, and "
-                "enable_relations must match the training configuration. "
-                f"Original error:\n{exc}"
-            ) from exc
+        used_meta = False
+        if can_use_meta_init(state_dict, encoder_config, tokenizer):
+            try:
+                with torch.device("meta"):
+                    model = cls(
+                        config,
+                        encoder_config=encoder_config,
+                        tokenizer=tokenizer,
+                        use_flashdeberta=use_flashdeberta,
+                        word_splitter=word_splitter,
+                    )
+                if len(model.processor.tokenizer) == state_dict[
+                    next(
+                        k
+                        for k in state_dict
+                        if k.startswith("encoder.")
+                        and k.endswith("word_embeddings.weight")
+                    )
+                ].shape[0]:
+                    model.load_state_dict(state_dict, assign=True)
+                    target_dev = next(iter(state_dict.values())).device
+                    if materialize_meta_buffers(model, target_dev):
+                        used_meta = True
+            except Exception:
+                used_meta = False
+
+        if not used_meta:
+            model = cls(
+                config,
+                encoder_config=encoder_config,
+                tokenizer=tokenizer,
+                use_flashdeberta=use_flashdeberta,
+                word_splitter=word_splitter,
+            )
+            reconcile_encoder_embeddings(model, state_dict)
+            try:
+                model.load_state_dict(state_dict)
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    f"Checkpoint at {repo_or_dir!r} does not match this model's "
+                    "boundary-head configuration. Parameter-changing flags such as "
+                    "enable_span_content, enable_rotary_endpoints, "
+                    "boundary_attention_layers, query_conditioned_inside_weight, "
+                    "endpoint_difference_features, multihead_pair_compat_heads, "
+                    "candidate_pool, pool_boundary_top_k, pool_size, "
+                    "candidate_attention_layers, candidate_attention_heads, "
+                    "query_attention_layers, "
+                    "enable_abstention, enable_count_head, enable_records, and "
+                    "enable_relations must match the training configuration. "
+                    f"Original error:\n{exc}"
+                ) from exc
 
         model.config._name_or_path = repo_or_dir
         model.name_or_path = repo_or_dir

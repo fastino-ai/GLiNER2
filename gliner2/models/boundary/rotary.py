@@ -13,8 +13,14 @@ class RotaryBoundaryEmbedding(nn.Module):
         super().__init__()
         if dim % 2:
             raise ValueError(f"rotary dim must be even, got {dim}")
+        self.dim = dim
+        self.base = float(base)
+        self.reset_buffers()
+
+    def reset_buffers(self, device: torch.device | str | None = None) -> None:
         inv_freq = 1.0 / (
-            base ** (torch.arange(0, dim, 2, dtype=torch.float32) / dim)
+            self.base
+            ** (torch.arange(0, self.dim, 2, dtype=torch.float32, device=device) / self.dim)
         )
         self.register_buffer("inv_freq", inv_freq, persistent=False)
 

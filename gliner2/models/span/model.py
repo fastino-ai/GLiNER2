@@ -38,11 +38,14 @@ from gliner2.configuration import ExtractorConfig
 from gliner2.models.base import BaseExtractorModel, load_extractor_tokenizer
 from gliner2.models.loading import (
     apply_post_load_options,
+    can_use_meta_init,
     checkpoint_file,
     load_checkpoint_state_dict,
+    materialize_meta_buffers,
     pop_attention_backend,
     pop_disentangled_flash_options,
     reconcile_encoder_embeddings,
+    resolve_safetensors_device,
     split_load_kwargs,
 )
 
@@ -865,24 +868,60 @@ class SpanExtractorModel(BaseExtractorModel):
                 str(repo_or_dir), str(hub_kwargs["subfolder"])
             )
         tokenizer = load_extractor_tokenizer(tokenizer_source)
-        model = cls(
-            config,
-            encoder_config=encoder_config,
-            tokenizer=tokenizer,
-            use_flashdeberta=use_flashdeberta,
-            word_splitter=word_splitter,
-        )
+        load_device = resolve_safetensors_device(map_location)
+        if load_device != "cpu":
+            try:
+                state_dict = load_checkpoint_state_dict(
+                    repo_or_dir, hub_kwargs, device=load_device
+                )
+            except TypeError:
+                state_dict = load_checkpoint_state_dict(repo_or_dir, hub_kwargs)
+        else:
+            state_dict = load_checkpoint_state_dict(repo_or_dir, hub_kwargs)
 
-        state_dict = load_checkpoint_state_dict(repo_or_dir, hub_kwargs)
-        reconcile_encoder_embeddings(model, state_dict)
-        try:
-            model.load_state_dict(state_dict)
-        except RuntimeError as exc:
-            raise RuntimeError(
-                f"Checkpoint at {repo_or_dir!r} does not match this model's "
-                "span-head configuration. Ensure max_width, counting_layer, "
-                f"and encoder settings match. Original error:\n{exc}"
-            ) from exc
+        used_meta = False
+        if can_use_meta_init(state_dict, encoder_config, tokenizer):
+            try:
+                with torch.device("meta"):
+                    model = cls(
+                        config,
+                        encoder_config=encoder_config,
+                        tokenizer=tokenizer,
+                        use_flashdeberta=use_flashdeberta,
+                        word_splitter=word_splitter,
+                    )
+                if len(model.processor.tokenizer) == state_dict[
+                    next(
+                        k
+                        for k in state_dict
+                        if k.startswith("encoder.")
+                        and k.endswith("word_embeddings.weight")
+                    )
+                ].shape[0]:
+                    model.load_state_dict(state_dict, assign=True)
+                    target_dev = next(iter(state_dict.values())).device
+                    if materialize_meta_buffers(model, target_dev):
+                        used_meta = True
+            except Exception:
+                used_meta = False
+
+        if not used_meta:
+            model = cls(
+                config,
+                encoder_config=encoder_config,
+                tokenizer=tokenizer,
+                use_flashdeberta=use_flashdeberta,
+                word_splitter=word_splitter,
+            )
+            reconcile_encoder_embeddings(model, state_dict)
+            try:
+                model.load_state_dict(state_dict)
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    f"Checkpoint at {repo_or_dir!r} does not match this model's "
+                    "span-head configuration. Ensure max_width, counting_layer, "
+                    f"and encoder settings match. Original error:\n{exc}"
+                ) from exc
 
         # Mirror HF PreTrainedModel.from_pretrained semantics so downstream
         # PEFT saves derive ``base_model_name_or_path`` correctly. PEFT reads
