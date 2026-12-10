@@ -40,6 +40,7 @@ MODEL_LOAD_OPTIONS = frozenset(
         "disentangled_flash_packed",
         "disentangled_flash_tuning",
         "map_location",
+        "trust_remote_code",
         "use_flashdeberta",
         "word_splitter",
     }
