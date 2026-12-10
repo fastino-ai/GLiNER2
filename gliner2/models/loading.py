@@ -145,9 +145,35 @@ def checkpoint_file(
     )
 
 
+def resolve_safetensors_device(map_location: Any) -> str:
+    """Resolve ``map_location`` to a concrete device string for safetensors."""
+    if map_location is None:
+        return "cpu"
+    if isinstance(map_location, torch.device):
+        dev = map_location
+    elif isinstance(map_location, str):
+        try:
+            dev = torch.device(map_location)
+        except (RuntimeError, ValueError):
+            return "cpu"
+    else:
+        return "cpu"
+
+    if dev.type == "cpu":
+        return "cpu"
+    if dev.type == "cuda":
+        if not torch.cuda.is_available():
+            return "cpu"
+        index = dev.index if dev.index is not None else torch.cuda.current_device()
+        return f"cuda:{index}"
+    return "cpu"
+
+
 def load_checkpoint_state_dict(
     repo_or_dir: str,
     hub_kwargs: Mapping[str, Any] | None = None,
+    *,
+    device: str = "cpu",
 ) -> MutableMapping[str, torch.Tensor]:
     """Load safetensors first, falling back only when that file is absent."""
     try:
@@ -159,7 +185,7 @@ def load_checkpoint_state_dict(
 
     if safetensors_path is not None and os.path.isfile(safetensors_path):
         try:
-            return load_file(safetensors_path)
+            return load_file(safetensors_path, device=device)
         except Exception as exc:  # corrupt/incompatible data must not be hidden
             raise RuntimeError(
                 f"Failed to read safetensors checkpoint {safetensors_path!r}: {exc}"
@@ -179,11 +205,78 @@ def load_checkpoint_state_dict(
             f"Checkpoint weight file does not exist: {pytorch_path!r}"
         )
     try:
-        return torch.load(pytorch_path, map_location="cpu", weights_only=True)
+        return torch.load(pytorch_path, map_location=device, weights_only=True)
     except Exception as exc:
         raise RuntimeError(
             f"Failed to read PyTorch checkpoint {pytorch_path!r}: {exc}"
         ) from exc
+
+
+def can_use_meta_init(
+    state_dict: Mapping[str, torch.Tensor],
+    encoder_config: Any,
+    tokenizer: Any,
+) -> bool:
+    """Return True when ``cls(...)`` can be safely instantiated on ``meta`` device.
+
+    Requires a populated state dict whose saved encoder embedding table matches
+    the tokenizer vocabulary size so ``resize_token_embeddings`` and
+    ``reconcile_encoder_embeddings`` need no newly initialized rows.
+    """
+    if not state_dict or not hasattr(encoder_config, "vocab_size"):
+        return False
+    if not hasattr(tokenizer, "__len__") or not hasattr(tokenizer, "add_special_tokens"):
+        return False
+    emb_keys = [
+        key
+        for key in state_dict
+        if key.startswith("encoder.") and key.endswith("word_embeddings.weight")
+    ]
+    if len(emb_keys) != 1:
+        return False
+    saved = state_dict[emb_keys[0]]
+    if not isinstance(saved, torch.Tensor) or saved.ndim != 2:
+        return False
+    # Preserve exact FP32 parameter dtypes when using assign=True.
+    if any(
+        isinstance(t, torch.Tensor) and t.is_floating_point() and t.dtype != torch.float32
+        for t in state_dict.values()
+    ):
+        return False
+    # Check both current tokenizer length and length after adding GLiNER2's
+    # special tokens: checkpoints saved via save_pretrained already contain them.
+    vocab_size = saved.shape[0]
+    if int(getattr(encoder_config, "vocab_size", -1)) != vocab_size:
+        return False
+    return len(tokenizer) == vocab_size
+
+
+def materialize_meta_buffers(model: Any, device: torch.device | str) -> bool:
+    """Recompute non-persistent buffers left on ``meta`` after ``assign=True`` load.
+
+    Returns True if every parameter and buffer is on a concrete device.
+    """
+    target = torch.device(device)
+    for module in model.modules():
+        if hasattr(module, "reset_buffers"):
+            for buf in module.buffers(recurse=False):
+                if buf.device.type == "meta":
+                    module.reset_buffers(device=target)
+                    break
+        for buf_name, buf in list(module.named_buffers(recurse=False)):
+            if buf is None or buf.device.type != "meta":
+                continue
+            if buf_name == "position_ids" and buf.ndim == 2 and buf.shape[0] == 1:
+                new_buf = (
+                    torch.arange(buf.shape[1], dtype=buf.dtype, device=target)
+                    .unsqueeze(0)
+                    .contiguous()
+                )
+                module.register_buffer(buf_name, new_buf, persistent=False)
+
+    has_meta_param = any(p.device.type == "meta" for p in model.parameters())
+    has_meta_buf = any(b.device.type == "meta" for b in model.buffers())
+    return not (has_meta_param or has_meta_buf)
 
 
 def reconcile_encoder_embeddings(
@@ -260,7 +353,24 @@ def apply_post_load_options(
         )
 
     if map_location is not None:
-        model = model.to(map_location)
+        target_dev = None
+        if isinstance(map_location, torch.device):
+            target_dev = map_location
+        elif isinstance(map_location, str):
+            try:
+                target_dev = torch.device(map_location)
+            except (RuntimeError, ValueError):
+                target_dev = None
+        if target_dev is not None and target_dev.type == "cuda" and target_dev.index is None and torch.cuda.is_available():
+            target_dev = torch.device("cuda", torch.cuda.current_device())
+        already_on_device = (
+            target_dev is not None
+            and isinstance(model, torch.nn.Module)
+            and all(p.device == target_dev for p in model.parameters())
+            and all(b.device == target_dev for b in model.buffers())
+        )
+        if not already_on_device:
+            model = model.to(map_location)
     if quantize:
         model.quantize()
     if attention_backend == "disentangled_flash":
