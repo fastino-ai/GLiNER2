@@ -78,6 +78,7 @@ class SpanExtractorModel(BaseExtractorModel):
         tokenizer=None,
         use_flashdeberta: Optional[bool] = None,
         word_splitter=None,
+        trust_remote_code: bool = False,
     ):
         super().__init__(config)
         self.config = config
@@ -103,6 +104,7 @@ class SpanExtractorModel(BaseExtractorModel):
             encoder_config,
             getattr(config, "attn_implementation", "sdpa"),
             use_flashdeberta=use_flashdeberta,
+            trust_remote_code=trust_remote_code,
         )
 
         self.encoder.resize_token_embeddings(len(self.processor.tokenizer))
@@ -833,6 +835,7 @@ class SpanExtractorModel(BaseExtractorModel):
         )
         disentangled_flash_options = pop_disentangled_flash_options(model_options)
         word_splitter = model_options.pop("word_splitter", None)
+        trust_remote_code = bool(model_options.pop("trust_remote_code", False))
 
         if config is None:
             config_path = checkpoint_file(repo_or_dir, "config.json", hub_kwargs)
@@ -855,6 +858,7 @@ class SpanExtractorModel(BaseExtractorModel):
             tokenizer=tokenizer,
             use_flashdeberta=use_flashdeberta,
             word_splitter=word_splitter,
+            trust_remote_code=trust_remote_code,
         )
 
         state_dict = load_checkpoint_state_dict(repo_or_dir, hub_kwargs)
