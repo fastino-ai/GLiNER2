@@ -577,12 +577,18 @@ class BaseExtractorModel(PreTrainedModel):
         encoder_config: Optional[PretrainedConfig] = None,
         attn_implementation: Optional[str] = "sdpa",
         use_flashdeberta: Optional[bool] = None,
+        trust_remote_code: bool = False,
     ) -> nn.Module:
-        """Load a shared optimized encoder with a safe eager fallback."""
+        """Load a shared optimized encoder with a safe eager fallback.
+
+        ``trust_remote_code`` is off by default: an encoder config's
+        ``auto_map`` names Python modules that Transformers would download and
+        import, so only enable it for checkpoints whose code you trust.
+        """
         config = encoder_config
         if config is None:
             config = AutoConfig.from_pretrained(
-                model_name, trust_remote_code=True
+                model_name, trust_remote_code=trust_remote_code
             )
 
         if use_flashdeberta is None:
@@ -611,7 +617,7 @@ class BaseExtractorModel(PreTrainedModel):
                 )
 
         def load(implementation: Optional[str]) -> nn.Module:
-            kwargs = {"trust_remote_code": True}
+            kwargs = {"trust_remote_code": trust_remote_code}
             if implementation:
                 kwargs["attn_implementation"] = implementation
             with warnings.catch_warnings():

@@ -1199,6 +1199,7 @@ class BoundaryExtractorModel(BaseExtractorModel):
         use_flashdeberta: Optional[bool] = None,
         word_splitter=None,
         load_encoder: bool = True,
+        trust_remote_code: bool = False,
     ):
         """Build the boundary model.
 
@@ -1243,6 +1244,7 @@ class BoundaryExtractorModel(BaseExtractorModel):
                 encoder_config,
                 getattr(config, "attn_implementation", "sdpa"),
                 use_flashdeberta=use_flashdeberta,
+                trust_remote_code=trust_remote_code,
             )
             self.encoder.resize_token_embeddings(len(self.processor.tokenizer))
             self.hidden_size = self.encoder.config.hidden_size
@@ -2194,6 +2196,7 @@ class BoundaryExtractorModel(BaseExtractorModel):
         )
         disentangled_flash_options = pop_disentangled_flash_options(model_options)
         word_splitter = model_options.pop("word_splitter", None)
+        trust_remote_code = bool(model_options.pop("trust_remote_code", False))
 
         if config is None:
             config = cls.config_class.from_pretrained(
@@ -2216,6 +2219,7 @@ class BoundaryExtractorModel(BaseExtractorModel):
             tokenizer=tokenizer,
             use_flashdeberta=use_flashdeberta,
             word_splitter=word_splitter,
+            trust_remote_code=trust_remote_code,
         )
 
         state_dict = load_checkpoint_state_dict(repo_or_dir, hub_kwargs)
