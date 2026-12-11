@@ -175,16 +175,25 @@ inline Py_ssize_t try_match_url(GetCp&& at, Py_ssize_t i, Py_ssize_t n) noexcept
 }
 
 // Check email at position i: [a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}
+// On failure, records the end of the email-local run in fail_until so callers
+// skip re-scanning [i, fail_until), keeping email matching O(n) overall.
 template <typename GetCp>
-inline Py_ssize_t try_match_email(GetCp&& at, Py_ssize_t i, Py_ssize_t n) noexcept {
+inline Py_ssize_t try_match_email(GetCp&& at, Py_ssize_t i, Py_ssize_t n,
+                                  Py_ssize_t& fail_until) noexcept {
     if (!is_email_local_cp(at(i))) return -1;
     Py_ssize_t j = i + 1;
     while (j < n && is_email_local_cp(at(j))) ++j;
-    if (j >= n || at(j) != '@') return -1;
+    if (j >= n || at(j) != '@') {
+        fail_until = j;
+        return -1;
+    }
     Py_ssize_t dom_start = j + 1;
     Py_ssize_t dom_end = dom_start;
     while (dom_end < n && is_email_domain_cp(at(dom_end))) ++dom_end;
-    if (dom_end - dom_start < 4) return -1;  // minimum: "a.bc"
+    if (dom_end - dom_start < 4) {  // minimum: "a.bc"
+        fail_until = j;
+        return -1;
+    }
 
     // Find rightmost greedy valid match of ([a-z0-9.-]+)\.([a-z]{2,})
     Py_ssize_t best_end = -1;
@@ -196,6 +205,9 @@ inline Py_ssize_t try_match_email(GetCp&& at, Py_ssize_t i, Py_ssize_t n) noexce
                 best_end = t;
             }
         }
+    }
+    if (best_end < 0) {
+        fail_until = j;
     }
     return best_end;
 }
@@ -215,6 +227,7 @@ static PyObject* split_whitespace_impl(PyObject* text, GetCp&& at, Py_ssize_t n,
 
     const uint8_t* ascii_data = is_ascii ? PyUnicode_1BYTE_DATA(text) : nullptr;
     Py_ssize_t i = 0;
+    Py_ssize_t email_fail_until = 0;
 
     while (i < n) {
         uint32_t cp = at(i);
@@ -241,8 +254,8 @@ static PyObject* split_whitespace_impl(PyObject* text, GetCp&& at, Py_ssize_t n,
         }
 
         // Branch 2: Email (only possible when starting with email-local char)
-        if (tok_end < 0 && is_email_local_cp(cp)) {
-            tok_end = try_match_email(at, i, n);
+        if (tok_end < 0 && i >= email_fail_until && is_email_local_cp(cp)) {
+            tok_end = try_match_email(at, i, n, email_fail_until);
             if (tok_end > 0 && !is_ascii) {
                 for (Py_ssize_t k = tok_start; k < tok_end; ++k) {
                     if (at(k) >= 128u) {

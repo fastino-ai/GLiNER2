@@ -125,12 +125,48 @@ class _LazyPattern:
         return compiled
 
 
+# Characters matching ``[a-z0-9._%+-]`` under Python's ``re.IGNORECASE`` (which
+# also folds U+0130, U+0131, U+017F, and U+212A into ``[a-z]``).
+_EMAIL_LOCAL_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._%+-"
+    "\u0130\u0131\u017f\u212a"
+)
+
+
+def _find_email_candidates(
+    text: str, domain_pattern: Pattern[str]
+) -> List[Tuple[int, int, int]]:
+    """Return sorted ``(local_start, at_pos, end_pos)`` for every valid email in ``text``.
+
+    Runs in O(len(text)): because ``@`` belongs to neither the local-part nor
+    domain character classes, the left and right scans around distinct ``@``
+    characters are strictly disjoint.
+    """
+    candidates: List[Tuple[int, int, int]] = []
+    local_chars = _EMAIL_LOCAL_CHARS
+    pos = 0
+    while True:
+        at = text.find("@", pos)
+        if at < 0:
+            break
+        pos = at + 1
+        if at == 0 or text[at - 1] not in local_chars:
+            continue
+        dom_match = domain_pattern.match(text, pos)
+        if dom_match is None:
+            continue
+        local_start = at - 1
+        while local_start > 0 and text[local_start - 1] in local_chars:
+            local_start -= 1
+        candidates.append((local_start, at, dom_match.end()))
+    return candidates
+
+
 def _compile_whitespace_pattern() -> Pattern[str]:
     combining_marks = _build_combining_mark_ranges()
     word = rf"[\w{combining_marks}\u200c\u200d]"
     return re.compile(
         rf"""(?:https?://[^\s]+|www\.[^\s]+)
-        |[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{{2,}}
         |@[a-z0-9_]+
         |{word}+(?:[-_]{word}+)*
         |\S""",
@@ -144,6 +180,9 @@ class WhitespaceTokenSplitter:
     __slots__ = ()
 
     _PATTERN = _LazyPattern(_compile_whitespace_pattern)
+    _EMAIL_DOMAIN_PATTERN = _LazyPattern(
+        lambda: re.compile(r"[a-z0-9.-]+\.[a-z]{2,}", re.IGNORECASE)
+    )
 
     def split_lists(
         self, text: str, lower: bool = True
@@ -154,16 +193,23 @@ class WhitespaceTokenSplitter:
         tokens: List[str] = []
         starts: List[int] = []
         ends: List[int] = []
-        if lower:
-            for m in self._PATTERN.finditer(text):
-                tokens.append(m.group().lower())
-                starts.append(m.start())
-                ends.append(m.end())
-        else:
-            for m in self._PATTERN.finditer(text):
-                tokens.append(m.group())
-                starts.append(m.start())
-                ends.append(m.end())
+        if "@" not in text:
+            pattern = self._PATTERN
+            if lower:
+                for m in pattern.finditer(text):
+                    tokens.append(m.group().lower())
+                    starts.append(m.start())
+                    ends.append(m.end())
+            else:
+                for m in pattern.finditer(text):
+                    tokens.append(m.group())
+                    starts.append(m.start())
+                    ends.append(m.end())
+            return tokens, starts, ends
+        for tok, start, end in self._iter_python(text, lower=lower):
+            tokens.append(tok)
+            starts.append(start)
+            ends.append(end)
         return tokens, starts, ends
 
     def __call__(self, text: str, lower: bool = True) -> Iterator[Tuple[str, int, int]]:
@@ -179,12 +225,41 @@ class WhitespaceTokenSplitter:
 
     def _iter_python(self, text: str, lower: bool = True) -> Iterator[Tuple[str, int, int]]:
         pattern = self._PATTERN
-        if lower:
-            for m in pattern.finditer(text):
-                yield m.group().lower(), m.start(), m.end()
-        else:
-            for m in pattern.finditer(text):
-                yield m.group(), m.start(), m.end()
+        candidates = (
+            _find_email_candidates(text, self._EMAIL_DOMAIN_PATTERN) if "@" in text else None
+        )
+        if not candidates:
+            if lower:
+                for m in pattern.finditer(text):
+                    yield m.group().lower(), m.start(), m.end()
+            else:
+                for m in pattern.finditer(text):
+                    yield m.group(), m.start(), m.end()
+            return
+
+        n = len(text)
+        pos = 0
+        cand_idx = 0
+        num_cands = len(candidates)
+        while pos < n:
+            restarted = False
+            for m in pattern.finditer(text, pos):
+                start = m.start()
+                while cand_idx < num_cands and candidates[cand_idx][1] <= start:
+                    cand_idx += 1
+                if cand_idx < num_cands:
+                    local_start, at_pos, email_end = candidates[cand_idx]
+                    if local_start <= start < at_pos and m.end() <= at_pos:
+                        tok = text[start:email_end]
+                        yield (tok.lower() if lower else tok), start, email_end
+                        pos = email_end
+                        cand_idx += 1
+                        restarted = True
+                        break
+                tok = m.group()
+                yield (tok.lower() if lower else tok), start, m.end()
+            if not restarted:
+                break
 
 
 class CharLevelSplitter:
