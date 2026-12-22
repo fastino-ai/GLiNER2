@@ -116,12 +116,15 @@ def merge_chunk_results(
     include_spans: bool = False,
     scalar_entity_labels: Optional[Iterable[str]] = None,
     overlap_policy: Optional[str] = None,
+    classifications: Optional[Iterable[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Merge formatted extraction results from one document's chunks.
 
     ``scalar_entity_labels`` names entity types declared with a non-list dtype;
     those are collapsed to a single best value (mirroring the base API) instead
-    of being returned as a list.
+    of being returned as a list. ``classifications`` holds the schema's
+    classification configs, so that ``cls_threshold`` and ``top_k`` of
+    multi-label tasks apply to the merged labels.
     """
     if len(chunks) != len(chunk_results):
         raise ValueError("chunks and chunk_results must have the same length")
@@ -132,7 +135,14 @@ def merge_chunk_results(
         remap_result_spans(result, original_text, chunk)
         for chunk, result in zip(chunks, chunk_results)
     ]
-    merged = _merge_result_dicts(remapped_results, scalar_labels, policy)
+    multi_label_tasks = {
+        config["task"]: config
+        for config in classifications or ()
+        if config.get("multi_label", False)
+    }
+    merged = _merge_result_dicts(
+        remapped_results, scalar_labels, policy, multi_label_tasks
+    )
     return _strip_span_metadata(merged, include_confidence, include_spans)
 
 
@@ -140,7 +150,9 @@ def _merge_result_dicts(
     results: List[Dict[str, Any]],
     scalar_entity_labels: Optional[set] = None,
     overlap_policy: str = "disallow",
+    multi_label_tasks: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
+    multi_label_tasks = multi_label_tasks or {}
     merged: Dict[str, Any] = {}
     keys = []
     seen = set()
@@ -160,8 +172,23 @@ def _merge_result_dicts(
             merged[key] = _merge_relation_maps(values)
         else:
             merged[key] = _merge_values(values, overlap_policy)
+            if key in multi_label_tasks:
+                merged[key] = _select_labels(merged[key], multi_label_tasks[key])
 
     return merged
+
+
+def _select_labels(items: Any, config: Dict[str, Any]) -> Any:
+    """Apply the multi-label selection rule of the decoder to merged labels."""
+    if not items or not all(_is_classification_dict(item) for item in items):
+        return items
+    cutoff = config.get("cls_threshold", 0.5)
+    chosen = [item for item in items if item["confidence"] >= cutoff]
+    chosen = chosen or [max(items, key=_representative_confidence)]
+    top_k = config.get("top_k")
+    if top_k is not None:
+        chosen = sorted(chosen, key=_representative_confidence, reverse=True)[:top_k]
+    return chosen
 
 
 def _merge_entity_maps(
