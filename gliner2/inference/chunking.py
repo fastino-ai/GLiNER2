@@ -189,7 +189,7 @@ def _merge_entity_maps(
         if label in scalar_labels:
             # A non-list entity dtype yields a single best value (or None),
             # matching the base engine's scalar contract.
-            merged[label] = deduped[0] if deduped else None
+            merged[label] = max(deduped, key=_representative_confidence, default=None)
         else:
             merged[label] = deduped
 

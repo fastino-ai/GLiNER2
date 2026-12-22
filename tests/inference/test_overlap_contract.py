@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from gliner2.inference.candidate_decoder import apply_overlap_policy
+from gliner2.inference.candidate_decoder import apply_overlap_policy, finalize_spans
 from gliner2.inference.chunking import TextChunk, merge_chunk_results
 from gliner2.inference.overlap import normalize_overlap_policy
 from gliner2.models.boundary.engine import _resolve_spans
@@ -89,3 +89,34 @@ def test_chunk_merge_uses_the_same_explicit_policy(policy):
     ]
     # Chunk output is document-ordered, while decoder output is score-ranked.
     assert actual == sorted(EXPECTED[policy])
+
+
+@pytest.mark.parametrize("scores", [(0.55, 0.99), (0.99, 0.55)])
+def test_scalar_merge_keeps_the_highest_confidence_span(scores):
+    text = "Bob met Alice"
+    chunks = [TextChunk("Bob met", 0, 7, 0, 2), TextChunk("Alice", 8, 13, 2, 3)]
+    results = [
+        {"entities": {"person": {"text": name, "confidence": score, "start": 0, "end": len(name)}}}
+        for name, score in zip(("Bob", "Alice"), scores, strict=True)
+    ]
+
+    merged = merge_chunk_results(
+        text,
+        chunks,
+        results,
+        include_confidence=True,
+        include_spans=True,
+        scalar_entity_labels={"person"},
+    )
+
+    ((name, score, start, end),) = finalize_spans(
+        [("Bob", scores[0], 0, 3), ("Alice", scores[1], 8, 13)],
+        dtype="str",
+        overlap_policy="disallow",
+    )
+    assert merged["entities"]["person"] == {
+        "text": name,
+        "confidence": score,
+        "start": start,
+        "end": end,
+    }
