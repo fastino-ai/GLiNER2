@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from gliner2.training.data import InputExample, Structure
+import json
+
+from gliner2.training.data import (
+    DataLoader_Factory,
+    InputExample,
+    Structure,
+    TrainingDataset,
+)
 
 
 TEXT = "Pushkin street runs past the Pushkin monument."
@@ -36,3 +43,23 @@ def test_validate_rejects_a_span_whose_offsets_miss_its_text():
     assert any("dropping entity type" in warning for warning in warnings)
     assert not is_valid
     assert example.entities == {}
+
+
+def test_text_schema_rows_load_like_input_output_rows(tmp_path):
+    output = {"entities": {"street": ["Pushkin"], "city": ["Kazan"]}}
+    rows = {
+        "input": [{"input": TEXT, "output": output}],
+        "text": [{"text": TEXT, "schema": output}],
+    }
+    validated, loaded = {}, {}
+    for name, records in rows.items():
+        path = tmp_path / f"{name}.jsonl"
+        path.write_text(json.dumps(records[0]) + "\n", encoding="utf-8")
+        loaded[name] = TrainingDataset.load(path).to_records()
+        validated[name] = DataLoader_Factory.load(
+            path, validate=True, shuffle=False
+        )
+
+    assert loaded["text"] == loaded["input"]
+    assert validated["text"] == validated["input"]
+    assert validated["text"][0]["output"]["entities"] == {"street": ["Pushkin"]}
