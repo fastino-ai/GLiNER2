@@ -1414,7 +1414,8 @@ class TrainingDataset:
 
         n = len(indices)
         train_end = int(n * train_ratio)
-        val_end = train_end + int(n * val_ratio)
+        # Without a test set, the validation set takes the rounding remainder.
+        val_end = n if test_ratio < 1e-6 else train_end + int(n * val_ratio)
 
         return (
             TrainingDataset([self.examples[i] for i in indices[:train_end]]),
