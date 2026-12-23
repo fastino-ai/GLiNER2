@@ -25,7 +25,6 @@ import logging
 import warnings
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Union, Literal
-from urllib.parse import urljoin
 from urllib3.util import Retry
 import requests
 from requests.adapters import HTTPAdapter
@@ -33,6 +32,9 @@ from requests.adapters import HTTPAdapter
 from gliner2.inference.chunking import merge_chunk_results, split_text_into_chunks
 
 logger = logging.getLogger(__name__)
+
+# SchemaAPI.build() keys that the unified API schema does not accept.
+_CLIENT_ONLY_SCHEMA_KEYS = ("entity_dtype", "entity_threshold", "relation_threshold")
 
 
 class GLiNER2APIError(Exception):
@@ -368,11 +370,68 @@ class GLiNER2API:
 
         return data if isinstance(data, dict) else None
     
+    def _endpoint_url(self) -> str:
+        """Return the GLiNER-2 endpoint, accepting a base URL with or without /v1."""
+        base = self.base_url.rstrip("/")
+        if not base.endswith("/v1"):
+            base += "/v1"
+        return f"{base}/gliner-2"
+
+    @staticmethod
+    def _relations_with_threshold(relations: Any, threshold: float) -> Dict[str, Any]:
+        """Apply a default threshold to each relation, keeping per-relation overrides."""
+        if isinstance(relations, dict):
+            return {
+                name: (
+                    {"threshold": threshold, **config}
+                    if isinstance(config, dict)
+                    else {"description": config, "threshold": threshold}
+                )
+                for name, config in relations.items()
+            }
+        return {name: {"threshold": threshold} for name in relations}
+
+    @classmethod
+    def _wire_schema(cls, schema: Dict[str, Any]) -> Dict[str, Any]:
+        """Translate a client schema dict to the API's unified schema."""
+        wire = {
+            key: value
+            for key, value in schema.items()
+            if key not in _CLIENT_ONLY_SCHEMA_KEYS
+        }
+
+        classifications = wire.get("classifications")
+        if isinstance(classifications, dict):
+            wire["classifications"] = [
+                {"task": task, **config}
+                if isinstance(config, dict)
+                else {"task": task, "labels": config}
+                for task, config in classifications.items()
+            ]
+
+        relation_threshold = schema.get("relation_threshold")
+        if relation_threshold is not None and wire.get("relations") is not None:
+            wire["relations"] = cls._relations_with_threshold(
+                wire["relations"], relation_threshold
+            )
+
+        unsent = []
+        if schema.get("entity_dtype", "list") != "list":
+            unsent.append(f"entity dtype {schema['entity_dtype']!r}")
+        if schema.get("entity_threshold") is not None:
+            unsent.append("entity threshold")
+        if unsent:
+            warnings.warn(
+                f"Ignoring {' and '.join(unsent)}, which the hosted API does "
+                "not support; the request-level threshold applies to entities.",
+                UserWarning,
+            )
+        return wire
+
     def _make_request(
         self,
-        task: str,
         text: Union[str, List[str]],
-        schema: Union[List[str], Dict],
+        schema: Dict[str, Any],
         threshold: float = 0.5,
         include_confidence: bool = False,
         include_spans: bool = False,
@@ -382,9 +441,9 @@ class GLiNER2API:
         Make an HTTP request to the GLiNER-2 API.
         
         Args:
-            task: Task type (extract_entities, classify_text, extract_json, schema)
             text: Text to process (string or list for batch)
-            schema: Schema for extraction
+            schema: Schema for extraction (entities, classifications,
+                structures and/or relations)
             threshold: Confidence threshold
             include_confidence: Whether to include confidence scores in results
             include_spans: Whether to include character-level start/end positions
@@ -396,14 +455,11 @@ class GLiNER2API:
         Raises:
             GLiNER2APIError: If request fails
         """
-        # Ensure base_url ends with / for proper joining
-        base = self.base_url.rstrip('/') + '/'
-        url = urljoin(base, "gliner-2")
+        url = self._endpoint_url()
         
         payload = {
-            "task": task,
             "text": text,
-            "schema": schema,
+            "schema": self._wire_schema(schema),
             "threshold": threshold,
             "include_confidence": include_confidence,
             "include_spans": include_spans,
@@ -499,11 +555,10 @@ class GLiNER2API:
 
     # Shared request plumbing -------------------------------------------------
 
-    def _task_call(self, task, text, schema, threshold, format_results,
+    def _task_call(self, text, schema, threshold, format_results,
                    include_confidence, include_spans):
         """Dispatch a task through the shared HTTP request implementation."""
         return self._make_request(
-            task=task,
             text=text,
             schema=schema,
             threshold=threshold,
@@ -548,9 +603,8 @@ class GLiNER2API:
 
     def _partitioned_task_call(
         self,
-        task: str,
         texts: List[str],
-        schema: Union[List[str], Dict],
+        schema: Dict[str, Any],
         batch_size: int,
         threshold: float,
         format_results: bool,
@@ -567,7 +621,6 @@ class GLiNER2API:
             partition = texts[start:end]
             try:
                 response = self._task_call(
-                    task,
                     partition,
                     schema,
                     threshold,
@@ -585,8 +638,9 @@ class GLiNER2API:
 
     @staticmethod
     def _entity_schema(entity_types):
-        """Normalize entity descriptions to the established wire schema."""
-        return list(entity_types.keys()) if isinstance(entity_types, dict) else entity_types
+        """Build the unified entity schema from entity labels."""
+        labels = list(entity_types.keys()) if isinstance(entity_types, dict) else entity_types
+        return {"entities": labels}
 
     # Entity Extraction Methods ----------------------------------------------
 
@@ -601,7 +655,7 @@ class GLiNER2API:
     ) -> Dict[str, Any]:
         """Extract entities from text."""
         result = self._task_call(
-            "extract_entities", text, self._entity_schema(entity_types),
+            text, self._entity_schema(entity_types),
             threshold, format_results, include_confidence, include_spans,
         )
         if format_results and isinstance(result, dict) and "entities" not in result:
@@ -620,7 +674,6 @@ class GLiNER2API:
     ) -> List[Dict[str, Any]]:
         """Batch extract entities from multiple texts."""
         return self._partitioned_task_call(
-            "extract_entities",
             texts,
             self._entity_schema(entity_types),
             batch_size,
@@ -721,23 +774,15 @@ class GLiNER2API:
         include_spans: bool = False
     ) -> Dict[str, Any]:
         """Classify text into categories."""
-        if len(tasks) == 1:
-            task_name = next(iter(tasks))
-            task_config = tasks[task_name]
-            categories = task_config["labels"] if (
-                isinstance(task_config, dict) and "labels" in task_config
-            ) else task_config
-            result = self._task_call(
-                "classify_text", text, {"categories": categories},
-                threshold, format_results, include_confidence, include_spans,
-            )
-            if format_results and isinstance(result, dict) and task_name not in result:
-                return {task_name: result.get("classification", result)}
-            return result
-        return self._task_call(
-            "schema", text, {"classifications": tasks},
+        result = self._task_call(
+            text, {"classifications": tasks},
             threshold, format_results, include_confidence, include_spans,
         )
+        if len(tasks) == 1 and format_results and isinstance(result, dict):
+            task_name = next(iter(tasks))
+            if task_name not in result:
+                return {task_name: result.get("classification", result)}
+        return result
 
     def batch_classify_text(
         self,
@@ -751,7 +796,6 @@ class GLiNER2API:
     ) -> List[Dict[str, Any]]:
         """Batch classify multiple texts."""
         return self._partitioned_task_call(
-            "schema",
             texts,
             {"classifications": tasks},
             batch_size,
@@ -851,7 +895,7 @@ class GLiNER2API:
     ) -> Dict[str, Any]:
         """Extract structured data from text."""
         return self._task_call(
-            "extract_json", text, structures,
+            text, {"structures": structures},
             threshold, format_results, include_confidence, include_spans,
         )
 
@@ -867,9 +911,8 @@ class GLiNER2API:
     ) -> List[Dict[str, Any]]:
         """Batch extract structured data from multiple texts."""
         return self._partitioned_task_call(
-            "extract_json",
             texts,
-            structures,
+            {"structures": structures},
             batch_size,
             threshold,
             format_results,
@@ -968,7 +1011,7 @@ class GLiNER2API:
         """Extract relations between entities from text."""
         schema = self.create_schema().relations(relation_types).build()
         return self._task_call(
-            "schema", text, schema,
+            text, schema,
             threshold, format_results, include_confidence, include_spans,
         )
 
@@ -985,7 +1028,6 @@ class GLiNER2API:
         """Batch extract relations from multiple texts."""
         schema = self.create_schema().relations(relation_types).build()
         return self._partitioned_task_call(
-            "schema",
             texts,
             schema,
             batch_size,
@@ -1099,7 +1141,7 @@ class GLiNER2API:
         ]):
             raise ValueError("Schema must contain at least one extraction task")
         return self._task_call(
-            "schema", text, schema_dict,
+            text, schema_dict,
             threshold, format_results, include_confidence, include_spans,
         )
 
@@ -1147,7 +1189,6 @@ class GLiNER2API:
                     raise
             return results
         return self._partitioned_task_call(
-            "schema",
             texts,
             self._schema_dict(schemas),
             batch_size,

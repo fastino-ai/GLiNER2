@@ -59,35 +59,128 @@ def _payload(client):
     return client.session.calls[0]["payload"]
 
 
+@pytest.mark.parametrize(
+    ("base_url", "expected_url"),
+    [
+        (None, "https://api.fastino.ai/v1/gliner-2"),
+        ("https://api.example.test", "https://api.example.test/v1/gliner-2"),
+        ("https://api.example.test/", "https://api.example.test/v1/gliner-2"),
+        ("https://api.example.test/v1", "https://api.example.test/v1/gliner-2"),
+        ("https://api.example.test/v1/", "https://api.example.test/v1/gliner-2"),
+        ("http://localhost:8000/proxy", "http://localhost:8000/proxy/v1/gliner-2"),
+    ],
+)
+@pytest.mark.parametrize("source", ["argument", "environment"])
+def test_requests_post_to_the_versioned_endpoint(
+    monkeypatch, base_url, expected_url, source
+):
+    monkeypatch.delenv("GLINER2_API_BASE_URL", raising=False)
+    if source == "environment" and base_url is not None:
+        monkeypatch.setenv("GLINER2_API_BASE_URL", base_url)
+    client = GLiNER2API(
+        api_key="test-key",
+        api_base_url=base_url if source == "argument" else None,
+    )
+    client.session = _Session({"result": {"entities": {}}})
+
+    client.extract_entities("x", ["person"])
+
+    assert client.session.calls[0]["url"] == expected_url
+
+
+_SCHEMA_SECTIONS = {"entities", "classifications", "structures", "relations"}
+
+
+@pytest.mark.parametrize(
+    ("method_name", "args"),
+    [
+        ("extract_entities", ("x", ["person"])),
+        ("batch_extract_entities", (["x"], {"person": "a human"})),
+        ("classify_text", ("x", {"sentiment": ["positive", "negative"]})),
+        ("classify_text", ("x", {"a": ["p", "q"], "b": ["r", "s"]})),
+        ("batch_classify_text", (["x"], {"sentiment": ["positive", "negative"]})),
+        ("extract_json", ("x", {"item": ["name::str"]})),
+        ("batch_extract_json", (["x"], {"item": ["name::str"]})),
+        ("extract_relations", ("x", ["works_at"])),
+        ("batch_extract_relations", (["x"], ["works_at"])),
+        ("extract", ("x", {"entities": ["person"]})),
+        ("batch_extract", (["x"], {"entities": ["person"]})),
+    ],
+)
+def test_every_wrapper_sends_a_unified_schema_without_a_legacy_task(method_name, args):
+    client = _client({"result": [{}]})
+
+    getattr(client, method_name)(*args)
+
+    payload = _payload(client)
+    assert "task" not in payload
+    assert isinstance(payload["schema"], dict)
+    assert payload["schema"]
+    assert set(payload["schema"]) <= _SCHEMA_SECTIONS
+
+
 def test_entity_single_and_batch_preserve_reply_shape_asymmetry():
     single = _client({"result": {"person": ["Ada"]}})
     assert single.extract_entities("Ada", {"person": "human"}) == {
         "entities": {"person": ["Ada"]}
     }
-    assert _payload(single)["schema"] == ["person"]
+    assert _payload(single)["schema"] == {"entities": ["person"]}
 
     batch = _client({"result": {"person": ["Ada"]}})
     assert batch.batch_extract_entities(["Ada"], ["person"]) == [{"person": ["Ada"]}]
-    assert _payload(batch)["task"] == "extract_entities"
+    assert _payload(batch)["schema"] == {"entities": ["person"]}
 
 
-def test_classification_preserves_single_and_batch_wire_contracts():
-    single = _client({"result": {"classification": "positive"}})
+def test_classification_sends_documented_list_form_and_keeps_reply_shape():
+    single = _client({"result": {"sentiment": "positive"}})
     assert single.classify_text("great", {"sentiment": ["positive", "negative"]}) == {
         "sentiment": "positive"
     }
-    assert _payload(single)["task"] == "classify_text"
-    assert _payload(single)["schema"] == {"categories": ["positive", "negative"]}
+    assert _payload(single)["schema"] == {
+        "classifications": [
+            {"task": "sentiment", "labels": ["positive", "negative"]}
+        ]
+    }
+
+    unkeyed = _client({"result": {"classification": "positive"}})
+    assert unkeyed.classify_text("great", {"sentiment": ["positive", "negative"]}) == {
+        "sentiment": "positive"
+    }
+
+    configured = _client({"result": {"aspects": ["camera"]}})
+    configured.classify_text(
+        "great camera",
+        {"aspects": {"labels": ["camera", "battery"], "multi_label": True, "cls_threshold": 0.4}},
+    )
+    assert _payload(configured)["schema"] == {
+        "classifications": [
+            {
+                "task": "aspects",
+                "labels": ["camera", "battery"],
+                "multi_label": True,
+                "cls_threshold": 0.4,
+            }
+        ]
+    }
 
     multi = _client({"result": {"sentiment": "positive", "topic": "tech"}})
-    multi.classify_text("great", {"sentiment": ["positive"], "topic": ["tech"]})
-    assert _payload(multi)["task"] == "schema"
+    multi.classify_text("great", {"sentiment": ["positive", "negative"], "topic": ["tech", "art"]})
+    assert _payload(multi)["schema"] == {
+        "classifications": [
+            {"task": "sentiment", "labels": ["positive", "negative"]},
+            {"task": "topic", "labels": ["tech", "art"]},
+        ]
+    }
 
     batch = _client({"result": {"sentiment": "positive"}})
-    assert batch.batch_classify_text(["great"], {"sentiment": ["positive"]}) == [
+    assert batch.batch_classify_text(["great"], {"sentiment": ["positive", "negative"]}) == [
         {"sentiment": "positive"}
     ]
-    assert _payload(batch)["task"] == "schema"
+    assert _payload(batch)["schema"] == {
+        "classifications": [
+            {"task": "sentiment", "labels": ["positive", "negative"]}
+        ]
+    }
 
 
 def test_all_batch_wrappers_return_one_result_per_input():
@@ -124,23 +217,41 @@ def test_generic_extract_preserves_validation_short_circuit_and_fanout_warning()
     assert [warning.category for warning in captured] == [UserWarning]
 
 
-def test_generic_extract_keeps_schema_api_wire_metadata():
+def test_generic_extract_sends_schema_api_as_unified_schema():
     client = _client({"result": {}})
-    schema = client.create_schema().entities(["person"], dtype="str", threshold=0.4)
-    schema = schema.classification("sentiment", ["positive"], cls_threshold=0.8)
-    client.extract("x", schema)
+    schema = client.create_schema().entities(["person"])
+    schema = schema.classification("sentiment", ["positive", "negative"], cls_threshold=0.8)
+    schema = schema.relations({"works_at": "employment", "lives_in": {"threshold": 0.9}}, threshold=0.6)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        client.extract("x", schema)
     assert _payload(client)["schema"] == {
         "entities": ["person"],
-        "entity_dtype": "str",
-        "entity_threshold": 0.4,
-        "classifications": {
-            "sentiment": {
-                "labels": ["positive"],
+        "classifications": [
+            {
+                "task": "sentiment",
+                "labels": ["positive", "negative"],
                 "multi_label": False,
                 "cls_threshold": 0.8,
             }
+        ],
+        "relations": {
+            "works_at": {"description": "employment", "threshold": 0.6},
+            "lives_in": {"threshold": 0.9},
         },
     }
+
+    listed = _client({"result": {}})
+    listed.extract("x", listed.create_schema().relations(["works_at"], threshold=0.6))
+    assert _payload(listed)["schema"] == {"relations": {"works_at": {"threshold": 0.6}}}
+
+
+def test_generic_extract_warns_when_entity_options_cannot_be_sent():
+    client = _client({"result": {}})
+    schema = client.create_schema().entities(["person"], dtype="str", threshold=0.4)
+    with pytest.warns(UserWarning, match="Ignoring entity dtype 'str' and entity threshold"):
+        client.extract("x", schema)
+    assert _payload(client)["schema"] == {"entities": ["person"]}
 
 
 @pytest.mark.parametrize(
@@ -273,10 +384,9 @@ def test_entity_long_chunks_locally_and_remaps_global_offsets():
         }
     }
     payloads = [call["payload"] for call in client.session.calls]
-    assert all(payload["task"] == "extract_entities" for payload in payloads)
+    assert all(payload["schema"] == {"entities": ["item"]} for payload in payloads)
     assert all(
         set(payload) == {
-            "task",
             "text",
             "schema",
             "threshold",
@@ -365,7 +475,7 @@ def test_json_classification_and_relation_long_wrappers_merge_offline():
         chunk_size=10,
         chunk_overlap=0,
     ) == {"item": [{"name": "Alice"}]}
-    assert _payload(json_client)["task"] == "extract_json"
+    assert _payload(json_client)["schema"] == {"structures": {"item": ["name"]}}
 
     classification_client = _client(
         {
@@ -385,7 +495,11 @@ def test_json_classification_and_relation_long_wrappers_merge_offline():
         chunk_size=10,
         chunk_overlap=0,
     ) == {"sentiment": "positive"}
-    assert _payload(classification_client)["task"] == "schema"
+    assert _payload(classification_client)["schema"] == {
+        "classifications": [
+            {"task": "sentiment", "labels": ["positive", "negative"]}
+        ]
+    }
 
     relation = {
         "head": {
@@ -424,7 +538,7 @@ def test_json_classification_and_relation_long_wrappers_merge_offline():
             ]
         }
     }
-    assert _payload(relation_client)["task"] == "schema"
+    assert _payload(relation_client)["schema"] == {"relations": ["works_at"]}
 
 
 @pytest.mark.parametrize(
