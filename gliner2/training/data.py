@@ -1033,9 +1033,14 @@ class InputExample:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'InputExample':
-        """Create InputExample from training format dictionary."""
-        text = data["input"]
-        output = data["output"]
+        """Create InputExample from training format dictionary.
+
+        Accepts ``{"input", "output"}`` and ``{"text", "schema"}`` rows.
+        """
+        if "input" in data:
+            text, output = data["input"], data["output"]
+        else:
+            text, output = data["text"], data["schema"]
 
         entities = output.get("entities")
         entity_descriptions = output.get("entity_descriptions")
