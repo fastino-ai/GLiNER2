@@ -36,6 +36,7 @@ def _ext_modules():
             "gliner2._fast_core",
             sources=["csrc/fast_core.cpp"],
             include_dirs=["csrc"],
+            depends=["csrc/combining_marks.h"],
             language="c++",
             extra_compile_args=compile_args,
         )

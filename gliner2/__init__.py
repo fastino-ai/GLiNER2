@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-__version__ = "2.2.0"
+__version__ = "2.2.1"
 
 if TYPE_CHECKING:
     from .api_client import (
