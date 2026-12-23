@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import pytest
+import torch
 
-from gliner2.inference.runtime import ExtractorRuntimeMixin
+from gliner2.inference.runtime import ExtractorRuntimeMixin, format_results
 from gliner2.inference.schema import Schema
 
 
@@ -179,3 +180,42 @@ def test_batch_extract_long_uses_processor_word_splitter(monkeypatch):
         chunk_overlap=1,
     )
     assert captured["word_splitter"] is sentinel
+
+
+class _ClassifierRuntime(ExtractorRuntimeMixin):
+    """Fixed per-chunk probabilities through the real decoder and formatter."""
+
+    def __init__(self, probabilities):
+        self.probabilities = probabilities
+
+    def batch_extract(self, texts, schemas, **kwargs):
+        results = []
+        for probs, schema in zip(self.probabilities, schemas, strict=True):
+            config = schema.build()["classifications"][0]
+            decoded = {}
+            self._decode_classification_probabilities(
+                decoded, config["task"], config, torch.tensor(probs)
+            )
+            results.append(format_results(decoded, True, [], [config["task"]]))
+        return results
+
+
+@pytest.mark.parametrize(
+    ("options", "probabilities", "expected"),
+    [
+        ({"top_k": 1}, [[0.9, 0.1, 0.1], [0.1, 0.8, 0.1]], ["a"]),
+        ({"cls_threshold": 0.5}, [[0.9, 0.1, 0.1], [0.01, 0.02, 0.03]], ["a"]),
+        ({}, [[0.2, 0.1, 0.1], [0.1, 0.4, 0.1]], ["b"]),
+        ({}, [[0.9, 0.1, 0.1], [0.1, 0.8, 0.1]], ["a", "b"]),
+    ],
+)
+def test_long_multi_label_selection_applies_to_the_whole_document(
+    options, probabilities, expected
+):
+    task = {"labels": ["a", "b", "c"], "multi_label": True, **options}
+
+    result = _ClassifierRuntime(probabilities).classify_text_long(
+        "w1 w2 w3 w4", {"topic": task}, chunk_size=2, chunk_overlap=0
+    )
+
+    assert result == {"topic": expected}

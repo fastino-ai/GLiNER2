@@ -2161,6 +2161,9 @@ class ExtractorRuntimeMixin:
                     include_spans=include_spans,
                     scalar_entity_labels=self._scalar_entity_labels(schema),
                     overlap_policy=self._resolved_overlap_policy(overlap_policy),
+                    classifications=(
+                        schema.build() if hasattr(schema, "build") else schema
+                    ).get("classifications", []),
                 )
             )
             offset += count
