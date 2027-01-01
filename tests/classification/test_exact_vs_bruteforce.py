@@ -11,8 +11,8 @@ from itertools import combinations, product
 from types import SimpleNamespace
 
 from gliner2.classification import constraints as C
-from gliner2.classification.compiler import compile_schema
 from gliner2.classification.candidates import task_utilities
+from gliner2.classification.compiler import compile_schema
 from gliner2.classification.constraints import DictAssignment
 from gliner2.classification.decoding import build_problem
 from gliner2.classification.decoding.exact import ExactDecoder
@@ -52,7 +52,7 @@ def _brute_force(compiled, scores):
         a = DictAssignment(compiled, chosen, decided=tasks)
         if all(c.evaluate(a) is True for c in compiled.constraints):
             feasible_found = True
-            score = sum(utils[t][l] for t in tasks for l in chosen[t])
+            score = sum(utils[t][lbl] for t in tasks for lbl in chosen[t])
             best_score = max(best_score, score)
     return feasible_found, best_score
 
@@ -99,8 +99,8 @@ def test_exact_matches_brute_force_over_500_seeds():
             compiled = compile_schema(schema)
         except SchemaError:
             continue  # statically infeasible; skip
-        tasks = {t: {l: round(rng.uniform(-3, 3), 3)
-                     for l in compiled.task(t).label_names}
+        tasks = {t: {lbl: round(rng.uniform(-3, 3), 3)
+                     for lbl in compiled.task(t).label_names}
                  for t in compiled.task_order}
         scores = ClassificationScores(
             text="x", tasks=tasks, fingerprint=compiled.fingerprint,

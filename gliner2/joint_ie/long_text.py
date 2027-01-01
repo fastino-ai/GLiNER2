@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 
 from gliner2.inference.chunking import split_text_into_chunks
 from gliner2.processing.word_splitter import word_splitter_from
@@ -28,16 +28,16 @@ def extract_long_text(engine: Any, text: str, schema: Any = None,
         chunk_overlap,
         word_splitter=word_splitter_from(engine),
     )
-    fragments: List[Tuple[Any, JointResult]] = []
+    fragments: list[tuple[Any, JointResult]] = []
     for chunk in chunks:
         raw = _extract_chunk(engine, chunk.text, schema, config, kwargs)
         fragments.append((chunk, _coerce_result(raw, chunk.text)))
 
-    entity_by_key: Dict[Tuple[str, int, int], JointEntity] = {}
-    relation_rows: Dict[Tuple[Any, ...], Tuple[str, Tuple[str, int, int],
-                                                   Tuple[str, int, int], Optional[float], bool]] = {}
+    entity_by_key: dict[tuple[str, int, int], JointEntity] = {}
+    relation_rows: dict[tuple[Any, ...], tuple[str, tuple[str, int, int],
+                                                   tuple[str, int, int], float | None, bool]] = {}
     for chunk, result in fragments:
-        local_keys: Dict[str, Tuple[str, int, int]] = {}
+        local_keys: dict[str, tuple[str, int, int]] = {}
         for entity in result.entities:
             start = entity.start + chunk.start_char
             end = entity.end + chunk.start_char
@@ -81,7 +81,7 @@ extract_joint_long = extract_long_text
 
 
 def _extract_chunk(engine: Any, text: str, schema: Any,
-                   config: Any, kwargs: Dict[str, Any]) -> Any:
+                   config: Any, kwargs: dict[str, Any]) -> Any:
     method = getattr(engine, "extract_joint", None) or getattr(engine, "extract", None)
     if method is None and callable(engine):
         method = engine
@@ -117,5 +117,5 @@ def _coerce_result(value: Any, text: str) -> JointResult:
     return JointResult(str(value.get("text", text)), entities, relations)
 
 
-def _confidence(value: Optional[float]) -> float:
+def _confidence(value: float | None) -> float:
     return float("-inf") if value is None else value

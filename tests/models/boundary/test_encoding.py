@@ -45,16 +45,16 @@ def test_shift_right_places_eos_at_each_final_boundary():
 
 def test_boundary_encoder_shapes_and_padding_zeroed():
     torch.manual_seed(0)
-    b, l, h, d = 2, 6, 12, 8
+    b, seq_len, h, d = 2, 6, 12, 8
     enc = BoundaryEncoder(hidden_size=h, boundary_dim=d)
-    text_states = torch.randn(b, l, h)
-    text_mask = torch.zeros(b, l, dtype=torch.bool)
+    text_states = torch.randn(b, seq_len, h)
+    text_mask = torch.zeros(b, seq_len, dtype=torch.bool)
     text_mask[0, :4] = True   # n=4
     text_mask[1, :6] = True   # n=6
 
     out = enc(text_states, text_mask)
-    assert out.states.shape == (b, l + 1, d)
-    assert out.mask.shape == (b, l + 1)
+    assert out.states.shape == (b, seq_len + 1, d)
+    assert out.mask.shape == (b, seq_len + 1)
     # boundary 0..n valid
     assert out.mask.sum(dim=1).tolist() == [5, 7]
     # padding boundary states are exactly zero

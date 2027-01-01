@@ -6,8 +6,8 @@ import pytest
 import torch
 
 from tests.fixtures.tiny_encoder import build_tiny_encoder_config
-from tests.fixtures.tiny_tokenizer import build_tiny_tokenizer
 from tests.fixtures.tiny_span_checkpoint import build_tiny_span_model
+from tests.fixtures.tiny_tokenizer import build_tiny_tokenizer
 
 
 @pytest.fixture(autouse=True)

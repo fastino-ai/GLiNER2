@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import torch
 
-
 _FATAL_DEVICE_MARKERS = (
     "cuda error",
     "device-side assert",

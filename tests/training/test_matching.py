@@ -7,7 +7,6 @@ import itertools
 import torch
 
 from gliner2.training.matching import (
-    build_record_matching_cost,
     linear_sum_assignment,
     match_record_instances,
 )

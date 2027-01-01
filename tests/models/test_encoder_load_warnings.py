@@ -20,6 +20,7 @@ def _reject_non_eager(monkeypatch, *, emit_jit_warning=False):
             warnings.warn(
                 "`torch.jit.script` is not supported in Python 3.14+ and may break.",
                 FutureWarning,
+                stacklevel=2,
             )
         if kwargs.get("attn_implementation", "eager") != "eager":
             raise ValueError("does not support an attention implementation")

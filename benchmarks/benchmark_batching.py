@@ -31,9 +31,8 @@ Usage:
   python benchmarks/benchmark_batching.py
 """
 
-import time
 import statistics
-from typing import List, Dict, Tuple
+import time
 
 import torch
 from scipy import stats
@@ -41,7 +40,6 @@ from scipy import stats
 from gliner2 import GLiNER2
 from gliner2.processor import PreprocessedBatch
 from gliner2.training.trainer import ExtractorCollator
-
 
 # ---------------------------------------------------------------------------
 # Test inputs
@@ -231,7 +229,7 @@ def sync(device):
         torch.cuda.synchronize()
 
 
-def make_batch(model, texts: List[str], entity_types: List[str]) -> PreprocessedBatch:
+def make_batch(model, texts: list[str], entity_types: list[str]) -> PreprocessedBatch:
     """Create a preprocessed batch."""
     collator = ExtractorCollator(model.processor)
     schema_obj = model.create_schema()
@@ -240,7 +238,7 @@ def make_batch(model, texts: List[str], entity_types: List[str]) -> Preprocessed
     return collator([(t, schema) for t in texts])
 
 
-def pad_texts(texts: List[str], bs: int) -> List[str]:
+def pad_texts(texts: list[str], bs: int) -> list[str]:
     """Ensure we have exactly bs texts."""
     if len(texts) >= bs:
         return texts[:bs]
@@ -405,7 +403,7 @@ def print_stats(label, st):
 def main():
     print("=" * 74)
     print("  Batching Optimization Benchmark")
-    print("  n_warmup=%d  n_measure=%d  interleaved A/B" % (N_WARMUP, N_MEASURE))
+    print(f"  n_warmup={N_WARMUP}  n_measure={N_MEASURE}  interleaved A/B")
     print("=" * 74)
 
     print("\nLoading model...")
@@ -481,7 +479,7 @@ def main():
         # Regressions
         reg = [r for r in results if r["sp_med"] < -5 and r["sig"]]
         if reg:
-            print(f"    WARNING regressions:")
+            print("    WARNING regressions:")
             for r in reg:
                 print(f"      {r['cond']}: {r['sp_med']:+.1f}%")
 
@@ -491,7 +489,7 @@ def main():
     print(f"{'='*74}")
     print(f"  {'Condition':<48} {'E2E':>8} {'Post':>8} {'E2E sig':>8} {'Post sig':>8}")
     print(f"  {'-'*48} {'-'*8} {'-'*8} {'-'*8} {'-'*8}")
-    for e, p in zip(all_e2e, all_post):
+    for e, p in zip(all_e2e, all_post, strict=True):
         e_sig = "*" if e["sig"] else ""
         p_sig = "*" if p["sig"] else ""
         print(f"  {e['cond']:<48} {e['sp_med']:>+7.1f}% {p['sp_med']:>+7.1f}% {e_sig:>8} {p_sig:>8}")

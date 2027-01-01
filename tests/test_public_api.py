@@ -1,6 +1,5 @@
 """Public import surface must remain stable across the refactor."""
 
-import importlib
 
 
 def test_extractor_import_is_preserved():

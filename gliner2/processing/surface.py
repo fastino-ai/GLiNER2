@@ -1,6 +1,6 @@
 """Torch-free character span values shared by data validation and targets."""
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 
 
 @dataclass(frozen=True)

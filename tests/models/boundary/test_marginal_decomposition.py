@@ -26,14 +26,14 @@ def _settings(**overrides):
 
 def test_proposal_prior_is_marginal_free():
     torch.manual_seed(0)
-    b, l, d, q = 1, 8, 8, 2
+    b, seq_len, d, q = 1, 8, 8, 2
     proposer = SparseBoundaryProposer(boundary_dim=d, query_dim=d, settings=_settings()).eval()
-    boundary_states = torch.randn(b, l + 1, d)
+    boundary_states = torch.randn(b, seq_len + 1, d)
     query_states = torch.randn(b, q, d)
-    boundary_mask = torch.ones(b, l + 1, dtype=torch.bool)
+    boundary_mask = torch.ones(b, seq_len + 1, dtype=torch.bool)
     query_mask = torch.ones(b, q, dtype=torch.bool)
-    start_logits = torch.randn(b, q, l + 1)
-    end_logits = torch.randn(b, q, l + 1)
+    start_logits = torch.randn(b, q, seq_len + 1)
+    end_logits = torch.randn(b, q, seq_len + 1)
 
     out = proposer(boundary_states, boundary_mask, query_states, query_mask, start_logits, end_logits)
     assert out.compat_logits is not None
@@ -50,17 +50,17 @@ def test_proposal_prior_is_marginal_free():
 
 def test_scorer_counts_start_marginal_exactly_once():
     torch.manual_seed(1)
-    b, l, d, q = 1, 8, 8, 1
+    b, seq_len, d, q = 1, 8, 8, 1
     proposer = SparseBoundaryProposer(boundary_dim=d, query_dim=d, settings=_settings()).eval()
     scorer = SparseBoundaryPairScorer(boundary_dim=d, query_dim=d, pair_dim=d).eval()
 
-    boundary_states = torch.randn(b, l + 1, d)
+    boundary_states = torch.randn(b, seq_len + 1, d)
     query_states = torch.randn(b, q, d)
-    boundary_mask = torch.ones(b, l + 1, dtype=torch.bool)
+    boundary_mask = torch.ones(b, seq_len + 1, dtype=torch.bool)
     query_mask = torch.ones(b, q, dtype=torch.bool)
-    start_logits = torch.randn(b, q, l + 1)
-    end_logits = torch.randn(b, q, l + 1)
-    text_lengths = torch.tensor([l])
+    start_logits = torch.randn(b, q, seq_len + 1)
+    end_logits = torch.randn(b, q, seq_len + 1)
+    text_lengths = torch.tensor([seq_len])
 
     proposals = proposer(boundary_states, boundary_mask, query_states, query_mask, start_logits, end_logits)
     # pick a valid candidate and perturb the start marginal at its start boundary.
@@ -85,19 +85,19 @@ def test_scorer_counts_start_marginal_exactly_once():
 def test_candidate_validity_is_independent_of_score_sentinel():
     # Validity comes from masks and span ordering, not a score threshold.
     torch.manual_seed(2)
-    b, l, d, q = 1, 6, 8, 1
+    b, seq_len, d, q = 1, 6, 8, 1
     proposer = SparseBoundaryProposer(
         boundary_dim=d, query_dim=d, settings=_settings(start_top_k=5)
     ).eval()
-    boundary_states = torch.randn(b, l + 1, d)
+    boundary_states = torch.randn(b, seq_len + 1, d)
     query_states = torch.randn(b, q, d)
-    boundary_mask = torch.ones(b, l + 1, dtype=torch.bool)
+    boundary_mask = torch.ones(b, seq_len + 1, dtype=torch.bool)
     query_mask = torch.ones(b, q, dtype=torch.bool)
 
     neg_inf = float("-inf")
-    start_logits = torch.full((b, q, l + 1), neg_inf)
+    start_logits = torch.full((b, q, seq_len + 1), neg_inf)
     start_logits[0, 0, 2] = 5.0                       # only valid start
-    end_logits = torch.full((b, q, l + 1), neg_inf)
+    end_logits = torch.full((b, q, seq_len + 1), neg_inf)
     end_logits[0, 0, 4] = 5.0
     end_logits[0, 0, 5] = 5.0
     end_logits[0, 0, 6] = 5.0
@@ -110,4 +110,4 @@ def test_candidate_validity_is_independent_of_score_sentinel():
     ends = out.indices[0, 0, :, 1][valid]
     starts_tensor = out.indices[0, 0, :, 0][valid]
     assert torch.all(ends > starts_tensor)
-    assert torch.all(ends <= l)
+    assert torch.all(ends <= seq_len)

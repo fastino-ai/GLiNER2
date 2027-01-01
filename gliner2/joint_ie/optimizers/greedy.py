@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Hashable
 from dataclasses import replace
-from typing import Hashable, List, Set
 
-from .base import BaseOptimizer, JointSolution
 from ..candidates import EdgeCandidate, JointProblem
+from .base import BaseOptimizer, JointSolution
 
 logger = logging.getLogger(__name__)
 
@@ -22,8 +22,8 @@ class GreedyOptimizer(BaseOptimizer):
 
     def optimize(self, problem: JointProblem) -> JointSolution:
         node_by_id = problem.node_by_id
-        selected: Set[Hashable] = set()
-        edges: List[EdgeCandidate] = []
+        selected: set[Hashable] = set()
+        edges: list[EdgeCandidate] = []
         used = set()
         score = 0.0
 

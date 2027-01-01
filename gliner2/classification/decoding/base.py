@@ -61,7 +61,7 @@ class SearchAssignment:
 
     def levels(self, task):
         index = self._problem.index_map[task]
-        return frozenset(index[l] for l in self.domain(task) if l in index)
+        return frozenset(index[lbl] for lbl in self.domain(task) if lbl in index)
 
     def index(self, task, label):
         return self._problem.index_map[task][label]
@@ -110,12 +110,12 @@ class DecodeProblem:
 def _fallback_locals(spec, retained, utils):
     """Last resort when enumeration is empty: a single best-effort local that at
     least respects max_labels, so the decoder always has something to return."""
-    ranked = sorted(retained, key=lambda l: (-utils[l], l))
+    ranked = sorted(retained, key=lambda lbl: (-utils[lbl], lbl))
     maxl = min(spec.effective_max_labels(), len(ranked))
     count = max(spec.min_labels, 1)
     count = min(count, maxl) if maxl else 0
     chosen = frozenset(ranked[:count])
-    return [LocalAssignment(spec.name, chosen, float(sum(utils[l] for l in chosen)))]
+    return [LocalAssignment(spec.name, chosen, float(sum(utils[lbl] for lbl in chosen)))]
 
 
 def build_problem(compiled, scores, config, *, active=None, full_retention_tasks=()):
@@ -157,7 +157,7 @@ def build_problem(compiled, scores, config, *, active=None, full_retention_tasks
                                rescued=rescued)
         if len(retained) < spec.min_labels:          # too few finite logits
             retained = frozenset(spec.label_names)
-        utils = task_utilities(spec, {l: logits[l] for l in retained})
+        utils = task_utilities(spec, {lbl: logits[lbl] for lbl in retained})
         set_coupled = task in set_tasks
         count_coupled = (task in count_tasks) and not set_coupled
         locals_ = enumerate_locals(

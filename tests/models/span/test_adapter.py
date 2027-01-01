@@ -5,11 +5,10 @@ from __future__ import annotations
 import torch
 
 from gliner2.models.span.adapter import (
-    width_indices_to_boundaries,
-    inclusive_tokens_to_boundary_pair,
     dense_span_scores_to_packed_candidates,
+    inclusive_tokens_to_boundary_pair,
+    width_indices_to_boundaries,
 )
-from gliner2.models.candidates import CandidateSet
 
 
 def test_inclusive_scalar_conversion():

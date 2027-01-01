@@ -17,11 +17,11 @@ This module imports neither ``scoring``, ``decoding`` nor ``torch``.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping, Optional, Protocol, final, runtime_checkable
+from typing import Protocol, final, runtime_checkable
 
 from .errors import SchemaError
-
 
 # ======================================================================
 # Assignment protocol + reference implementation
@@ -33,12 +33,12 @@ class Assignment(Protocol):
     by the decoder's SearchAssignment over live search state."""
 
     def is_decided(self, task: str) -> bool: ...          # pragma: no cover
-    def selected(self, task: str) -> "frozenset[str]": ...  # pragma: no cover
-    def domain(self, task: str) -> "frozenset[str]": ...    # pragma: no cover
-    def holds(self, task: str, label: str) -> "Optional[bool]": ...  # pragma: no cover
-    def levels(self, task: str) -> "frozenset[int]": ...    # pragma: no cover
+    def selected(self, task: str) -> frozenset[str]: ...  # pragma: no cover
+    def domain(self, task: str) -> frozenset[str]: ...    # pragma: no cover
+    def holds(self, task: str, label: str) -> bool | None: ...  # pragma: no cover
+    def levels(self, task: str) -> frozenset[int]: ...    # pragma: no cover
     def index(self, task: str, label: str) -> int: ...      # pragma: no cover
-    def default(self, task: str) -> Optional[str]: ...      # pragma: no cover
+    def default(self, task: str) -> str | None: ...      # pragma: no cover
 
 
 def _task_spec(schema, task):
@@ -83,7 +83,7 @@ class DictAssignment:
     def levels(self, task):
         spec = _task_spec(self._schema, task)
         index = {name: i for i, name in enumerate(spec.label_names)}
-        return frozenset(index[l] for l in self.domain(task) if l in index)
+        return frozenset(index[lbl] for lbl in self.domain(task) if lbl in index)
 
     def index(self, task, label):
         return _task_spec(self._schema, task).label_names.index(label)
@@ -92,7 +92,7 @@ class DictAssignment:
         return _task_spec(self._schema, task).default
 
 
-def _selectable(a: Assignment, task: str) -> "frozenset[str]":
+def _selectable(a: Assignment, task: str) -> frozenset[str]:
     """Labels that are or could still become selected."""
     return a.selected(task) | a.domain(task)
 
@@ -145,30 +145,30 @@ class Constraint(ABC):
         """True = satisfied, False = violated, None = undetermined."""
 
     @abstractmethod
-    def references(self) -> "frozenset[str]":
+    def references(self) -> frozenset[str]:
         """Task names touched; drives subset()/drop() and validation."""
 
-    def label_references(self) -> "frozenset[tuple[str, str]]":
+    def label_references(self) -> frozenset[tuple[str, str]]:
         """(task, label) pairs; drives candidate rescue and bound-label
         partitioning. Empty for pure cardinality/ordinal/set nodes."""
         return frozenset()
 
-    def set_references(self) -> "frozenset[str]":
+    def set_references(self) -> frozenset[str]:
         """Tasks whose selection *set* (via a set predicate) this node reads.
         Drives full subset enumeration in candidates.py."""
         return frozenset()
 
-    def count_references(self) -> "frozenset[str]":
+    def count_references(self) -> frozenset[str]:
         """Tasks whose selection *count* (via a cardinality node) this node
         reads. Drives per-count enumeration in candidates.py."""
         return frozenset()
 
-    def coupling_references(self) -> "frozenset[str]":
+    def coupling_references(self) -> frozenset[str]:
         """Tasks whose whole selection (a count or a set predicate), not just an
         individual label's truth, this node depends on."""
         return self.set_references() | self.count_references()
 
-    def check_schema(self, schema) -> None:
+    def check_schema(self, schema) -> None:  # noqa: B027 - optional default no-op hook
         """Compile-time check; raise SchemaError. Default: no-op."""
 
     @final
@@ -214,7 +214,7 @@ class AnySelected(Constraint):
     task: str
 
     def evaluate(self, a):
-        return k_or([a.holds(self.task, l) for l in _selectable(a, self.task)])
+        return k_or([a.holds(self.task, lbl) for lbl in _selectable(a, self.task)])
 
     def references(self):
         return frozenset({self.task})
@@ -236,8 +236,8 @@ class AnyOtherSelected(Constraint):
 
     def evaluate(self, a):
         default = a.default(self.task)
-        return k_or([a.holds(self.task, l)
-                     for l in _selectable(a, self.task) if l != default])
+        return k_or([a.holds(self.task, lbl)
+                     for lbl in _selectable(a, self.task) if lbl != default])
 
     def references(self):
         return frozenset({self.task})
@@ -288,7 +288,7 @@ class IsDefault(Constraint):
 class Cardinality(Constraint):
     task: str
     minimum: int = 0
-    maximum: Optional[int] = None
+    maximum: int | None = None
 
     def evaluate(self, a):
         sel = a.selected(self.task)

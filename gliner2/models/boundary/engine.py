@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import OrderedDict
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import torch
 
@@ -15,6 +15,7 @@ from gliner2.inference.candidate_decoder import (
 )
 from gliner2.inference.overlap import resolve_overlaps
 from gliner2.inference.runtime import ExtractorRuntimeMixin
+from gliner2.models.base import QueryLayout
 from gliner2.models.boundary.encoding import BoundaryEncoding
 from gliner2.models.boundary.heads import BoundaryMarginals
 from gliner2.models.boundary.model import (
@@ -22,7 +23,6 @@ from gliner2.models.boundary.model import (
     BoundaryHead,
     _group_scored_candidates,
 )
-from gliner2.models.base import QueryLayout
 from gliner2.models.boundary.records import (
     PackedRecordDecodeOutput,
     decode_group,
@@ -30,7 +30,6 @@ from gliner2.models.boundary.records import (
 )
 from gliner2.models.outputs import CandidateTensorBatch
 from gliner2.processing.boundary_preprocessing import pack_record_routes
-
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +55,7 @@ def _copy_record_decode_inputs_to_cpu(
     candidates: CandidateTensorBatch,
     threshold: float,
     temperature: float,
-) -> Tuple[PackedRecordDecodeOutput, CandidateTensorBatch]:
+) -> tuple[PackedRecordDecodeOutput, CandidateTensorBatch]:
     selected = dense.instance_mask & (
         torch.sigmoid(dense.object_logits / temperature) >= threshold
     )
@@ -109,15 +108,15 @@ def _copy_record_decode_inputs_to_cpu(
 
 
 def _resolve_flat_spans(
-    scored: List[Tuple[float, int, int]]
-) -> List[Tuple[float, int, int]]:
+    scored: list[tuple[float, int, int]]
+) -> list[tuple[float, int, int]]:
     """Maximum-total-score non-overlapping subset via interval scheduling."""
     return _resolve_spans(scored, "flat")
 
 
 def _resolve_spans(
-    scored: List[Tuple[float, int, int]], policy: str
-) -> List[Tuple[float, int, int]]:
+    scored: list[tuple[float, int, int]], policy: str
+) -> list[tuple[float, int, int]]:
     return resolve_overlaps(
         scored,
         policy,
@@ -142,11 +141,11 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         self,
         batch,
         threshold: float,
-        metadata_list: List[Dict],
+        metadata_list: list[dict],
         include_confidence: bool,
         include_spans: bool,
-        hidden_states: Optional[List[torch.Tensor]] = None,
-    ) -> List[Dict[str, Any]]:
+        hidden_states: list[torch.Tensor] | None = None,
+    ) -> list[dict[str, Any]]:
         core = self._encode_core(batch, hidden_states=hidden_states)
         has_queries = core["query_states"].shape[1] > 0
         candidates = None
@@ -211,7 +210,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                 and isinstance(self.boundary_head, BoundaryHead)
                 and "score_explicit_spans" not in self.boundary_head.__dict__
             )
-            boundary_intermediates: Optional[Dict[str, Any]] = (
+            boundary_intermediates: dict[str, Any] | None = (
                 {} if needs_intermediates else None
             )
             if isinstance(self.boundary_head, BoundaryHead):
@@ -306,8 +305,8 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
             else torch.empty(0)
         )
 
-        def decode_sample(i: int) -> Dict[str, Any]:
-            sample: Dict[str, Any] = {}
+        def decode_sample(i: int) -> dict[str, Any]:
+            sample: dict[str, Any] = {}
             overlap_policy = self._resolved_overlap_policy(
                 metadata_list[i].get("_overlap_policy")
             )
@@ -394,7 +393,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
 
             return sample
 
-        results: List[Dict[str, Any]] = []
+        results: list[dict[str, Any]] = []
         for i in range(len(batch)):
             try:
                 results.append(decode_sample(i))
@@ -408,8 +407,8 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
 
     @staticmethod
     def _has_query_threshold_overrides(
-        specs_by_sample: List[List[Dict[str, Any]]],
-        metadata_list: List[Dict[str, Any]],
+        specs_by_sample: list[list[dict[str, Any]]],
+        metadata_list: list[dict[str, Any]],
     ) -> bool:
         """Return True iff any query has a schema-level threshold override."""
         for sample_index, specs in enumerate(specs_by_sample):
@@ -435,8 +434,8 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
 
     @staticmethod
     def _query_thresholds(
-        specs_by_sample: List[List[Dict[str, Any]]],
-        metadata_list: List[Dict[str, Any]],
+        specs_by_sample: list[list[dict[str, Any]]],
+        metadata_list: list[dict[str, Any]],
         default: float,
         device: torch.device,
     ) -> torch.Tensor:
@@ -465,20 +464,20 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
 
     def _decode_entity_items(
         self,
-        specs: List[Dict[str, Any]],
-        grouped_candidates: List[List[Tuple[float, int, int]]],
-        metadata: Dict[str, Any],
-        null_probabilities: Optional[torch.Tensor],
+        specs: list[dict[str, Any]],
+        grouped_candidates: list[list[tuple[float, int, int]]],
+        metadata: dict[str, Any],
+        null_probabilities: torch.Tensor | None,
         overlap_policy: str,
         offset: int,
         start_map,
         end_map,
         text: str,
         text_len: int,
-    ) -> Tuple[
-        "OrderedDict[str, List[Dict[str, Any]]]",
-        Dict[str, str],
-        Dict[int, Tuple[int, int]],
+    ) -> tuple[
+        OrderedDict[str, list[dict[str, Any]]],
+        dict[str, str],
+        dict[int, tuple[int, int]],
     ]:
         attribute_labels = metadata.get("entity_attribute_labels", set())
         by_name = {
@@ -494,9 +493,9 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
             *[name for name in declared_order if name in by_name],
             *[name for name in by_name if name not in declared_order],
         ]
-        decoded: "OrderedDict[str, List[Dict[str, Any]]]" = OrderedDict()
-        dtypes: Dict[str, str] = {}
-        token_coordinates: Dict[int, Tuple[int, int]] = {}
+        decoded: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
+        dtypes: dict[str, str] = {}
+        token_coordinates: dict[int, tuple[int, int]] = {}
         for name in names:
             query_id, _ = by_name[name]
             entity_metadata = metadata.get("entity_metadata", {}).get(name, {})
@@ -513,7 +512,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                 else grouped_candidates[query_id]
             )
             validators = entity_metadata.get("validators", ())
-            items: List[Dict[str, Any]] = []
+            items: list[dict[str, Any]] = []
             for probability, start, end in _resolve_spans(
                 scored, overlap_policy
             ):
@@ -545,14 +544,14 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
     def _precompute_entity_attribute_logits(
         self,
         batch,
-        core: Dict[str, Any],
-        metadata_list: List[Dict[str, Any]],
-        grouped_candidates: List[List[List[Tuple[float, int, int]]]],
-        null_probs: Optional[torch.Tensor],
+        core: dict[str, Any],
+        metadata_list: list[dict[str, Any]],
+        grouped_candidates: list[list[list[tuple[float, int, int]]]],
+        null_probs: torch.Tensor | None,
     ) -> None:
         """Batch entity-attribute explicit-span scoring across all samples into one GPU call."""
-        decoded_cache: Dict[int, Tuple[Any, Any, Any]] = {}
-        requests: List[Tuple[int, List[Tuple[str, int]], List[Tuple[int, int]]]] = []
+        decoded_cache: dict[int, tuple[Any, Any, Any]] = {}
+        requests: list[tuple[int, list[tuple[str, int]], list[tuple[int, int]]]] = []
 
         for sample_index in range(len(batch)):
             metadata = metadata_list[sample_index]
@@ -588,7 +587,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                 for query_id, spec in enumerate(specs)
                 if spec["task_type"] == "entities"
             }
-            attribute_rows: List[Tuple[str, int]] = []
+            attribute_rows: list[tuple[str, int]] = []
             for group in groups.values():
                 for label in group.labels:
                     prompt = prompt_labels.get(label, label)
@@ -710,8 +709,8 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         logits_cpu = (
             logits / self.boundary_settings.pair_temperature
         ).float().cpu()
-        attr_cache: Dict[
-            Tuple[int, Tuple[Tuple[str, int], ...], Tuple[Tuple[int, int], ...]],
+        attr_cache: dict[
+            tuple[int, tuple[tuple[str, int], ...], tuple[tuple[int, int], ...]],
             torch.Tensor,
         ] = {}
         for row_idx, (sample_index, attr_rows, uniq_pairs) in enumerate(requests):
@@ -722,11 +721,11 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
     def _decode_entities(
         self,
         sample_index: int,
-        core: Dict[str, Any],
-        specs: List[Dict[str, Any]],
-        grouped_candidates: List[List[Tuple[float, int, int]]],
-        metadata: Dict[str, Any],
-        null_probabilities: Optional[torch.Tensor],
+        core: dict[str, Any],
+        specs: list[dict[str, Any]],
+        grouped_candidates: list[list[tuple[float, int, int]]],
+        metadata: dict[str, Any],
+        null_probabilities: torch.Tensor | None,
         overlap_policy: str,
         offset: int,
         start_map,
@@ -735,7 +734,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         text_len: int,
         include_confidence: bool,
         include_spans: bool,
-    ) -> "OrderedDict[str, Any]":
+    ) -> OrderedDict[str, Any]:
         """Decode content entities while honoring schema-level metadata."""
         cached_decoded = core.get("_decoded_entities", {}).get(sample_index)
         if cached_decoded is not None:
@@ -764,7 +763,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         )
 
         has_attributes = bool(metadata.get("entity_attribute_groups"))
-        results: "OrderedDict[str, Any]" = OrderedDict()
+        results: OrderedDict[str, Any] = OrderedDict()
         for name, items in decoded.items():
             dtype = dtypes[name]
             if dtype == "list":
@@ -829,11 +828,11 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
     def _attach_entity_attributes(
         self,
         sample_index: int,
-        core: Dict[str, Any],
-        specs: List[Dict[str, Any]],
-        metadata: Dict[str, Any],
-        decoded: "OrderedDict[str, List[Dict[str, Any]]]",
-        token_coordinates: Dict[int, Tuple[int, int]],
+        core: dict[str, Any],
+        specs: list[dict[str, Any]],
+        metadata: dict[str, Any],
+        decoded: OrderedDict[str, list[dict[str, Any]]],
+        token_coordinates: dict[int, tuple[int, int]],
     ) -> None:
         """Force-score configured attribute labels at retained entity spans."""
         groups = metadata.get("entity_attribute_groups", {})
@@ -845,7 +844,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
             for query_id, spec in enumerate(specs)
             if spec["task_type"] == "entities"
         }
-        attribute_rows: List[Tuple[str, int]] = []
+        attribute_rows: list[tuple[str, int]] = []
         for group in groups.values():
             for label in group.labels:
                 prompt = prompt_labels.get(label, label)
@@ -959,7 +958,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                     ]
                     if not present:
                         continue
-                    labels, rows = zip(*present)
+                    labels, rows = zip(*present, strict=True)
                     values = logits[
                         torch.tensor(rows, dtype=torch.long, device=logits.device),
                         column,
@@ -986,10 +985,10 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         self,
         batch,
         sample_index: int,
-        core: Dict[str, Any],
-        specs: List[Dict[str, Any]],
-        grouped_candidates: List[List[Tuple[float, int, int]]],
-        metadata: Dict[str, Any],
+        core: dict[str, Any],
+        specs: list[dict[str, Any]],
+        grouped_candidates: list[list[tuple[float, int, int]]],
+        metadata: dict[str, Any],
         skip_names: set,
         overlap_policy: str,
         offset: int,
@@ -1000,7 +999,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         threshold: float,
         include_confidence: bool,
         include_spans: bool,
-    ) -> Dict[str, List[Dict[str, Any]]]:
+    ) -> dict[str, list[dict[str, Any]]]:
         """Decode non-record JSON structures from sparse boundary candidates.
 
         Boundary checkpoints do not have the span architecture's count-slot
@@ -1008,7 +1007,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         list-valued fields and the best scalar value for each scalar field.
         Record-mode schemas continue to use the identity-preserving record head.
         """
-        grouped_specs: "OrderedDict[str, Dict[str, Tuple[int, Dict[str, Any]]]]" = (
+        grouped_specs: OrderedDict[str, dict[str, tuple[int, dict[str, Any]]]] = (
             OrderedDict()
         )
         for query_id, spec in enumerate(specs):
@@ -1018,14 +1017,14 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                 spec["field_name"]
             ] = (query_id, spec)
 
-        results: Dict[str, List[Dict[str, Any]]] = {}
+        results: dict[str, list[dict[str, Any]]] = {}
         for structure_name, fields_by_name in grouped_specs.items():
             if structure_name in skip_names:
                 continue
             ordered_fields = metadata.get("field_orders", {}).get(
                 structure_name, list(fields_by_name)
             )
-            instance: "OrderedDict[str, Any]" = OrderedDict()
+            instance: OrderedDict[str, Any] = OrderedDict()
             for field_name in ordered_fields:
                 if field_name not in fields_by_name:
                     continue
@@ -1057,7 +1056,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                     else []
                 )
                 validators = field_metadata.get("validators", ())
-                spans: List[Tuple[str, float, int, int]] = []
+                spans: list[tuple[str, float, int, int]] = []
                 for probability, start, end in _resolve_spans(
                     scored, overlap_policy
                 ):
@@ -1093,8 +1092,8 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
     def _record_local_choice_mentions(
         text: str,
         choices,
-        anchor_char_spans: List[Optional[Tuple[int, int]]],
-    ) -> Tuple[bool, Dict[int, List[Tuple[str, int, int]]]]:
+        anchor_char_spans: list[tuple[int, int] | None],
+    ) -> tuple[bool, dict[int, list[tuple[str, int, int]]]]:
         """Assign literal enum mentions to source-ordered record anchors.
 
         A choice occurring between two anchors normally belongs to the
@@ -1103,7 +1102,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         reliable than nearest-distance assignment for records whose fields
         follow a short anchor across one or more clauses.
         """
-        mentions: List[Tuple[str, int, int]] = []
+        mentions: list[tuple[str, int, int]] = []
         for choice in choices:
             mentions.extend(
                 (choice, match.start(), match.end())
@@ -1125,7 +1124,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
             return True, {}
         valid_anchors.sort(key=lambda item: (item[1][0], item[0]))
 
-        assigned: Dict[int, List[Tuple[str, int, int]]] = {}
+        assigned: dict[int, list[tuple[str, int, int]]] = {}
         for mention in sorted(mentions, key=lambda item: item[1]):
             preceding = [
                 item
@@ -1153,10 +1152,10 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
 
     def _resolve_present_choices(
         self,
-        prefix_tokens: List[str],
+        prefix_tokens: list[str],
         choices,
-    ) -> List[Tuple[str, int]]:
-        present: List[Tuple[str, int]] = []
+    ) -> list[tuple[str, int]]:
+        present: list[tuple[str, int]] = []
         seen = set()
         for choice in choices:
             if choice in seen:
@@ -1170,10 +1169,10 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
     def _precompute_choice_probabilities(
         self,
         batch,
-        core: Dict[str, Any],
-        metadata_list: List[Dict[str, Any]],
+        core: dict[str, Any],
+        metadata_list: list[dict[str, Any]],
         record_specs,
-        record_names_by_sample: List[set],
+        record_names_by_sample: list[set],
     ) -> None:
         """Batch all choice-field explicit-span scoring across the batch into one GPU pass."""
         if "score_explicit_spans" in self.boundary_head.__dict__:
@@ -1185,7 +1184,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
             return
 
         max_q = core["query_states"].shape[1]
-        requests: List[Tuple[int, int, Tuple[Tuple[str, int], ...]]] = []
+        requests: list[tuple[int, int, tuple[tuple[str, int], ...]]] = []
         seen_keys = set()
 
         for sample_index in range(len(batch)):
@@ -1336,7 +1335,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         probs_cpu = torch.sigmoid(
             logits / self.boundary_settings.pair_temperature
         ).float().cpu()
-        cache: Dict[Tuple[int, int, Tuple[Tuple[str, int], ...]], torch.Tensor] = {}
+        cache: dict[tuple[int, int, tuple[tuple[str, int], ...]], torch.Tensor] = {}
         for row_idx, key in enumerate(requests):
             cache[key] = probs_cpu[row_idx, :len(key[2])]
         core["_choice_probs"] = cache
@@ -1345,15 +1344,15 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         self,
         batch,
         sample_index: int,
-        core: Dict[str, Any],
+        core: dict[str, Any],
         query_id: int,
         choices,
         dtype: str,
-        configured_threshold: Optional[float],
+        configured_threshold: float | None,
         default_threshold: float,
         prefix_length: int,
         include_confidence: bool,
-        preferred_choices: Optional[List[Tuple[str, int, int]]] = None,
+        preferred_choices: list[tuple[str, int, int]] | None = None,
         include_spans: bool = False,
     ):
         """Score enum values at their schema-prefix positions."""
@@ -1484,7 +1483,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
 
     def _format_structure_field(
         self,
-        spans: List[Tuple[str, float, int, int]],
+        spans: list[tuple[str, float, int, int]],
         is_scalar: bool,
         include_confidence: bool,
         include_spans: bool,
@@ -1517,9 +1516,9 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
     def _decode_relations(
         self,
         sample_index: int,
-        core: Dict[str, Any],
+        core: dict[str, Any],
         candidates,
-        metadata: Dict[str, Any],
+        metadata: dict[str, Any],
         threshold: float,
         offset: int,
         start_map,
@@ -1528,7 +1527,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         text_len: int,
         include_confidence: bool,
         include_spans: bool,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Decode sparse relation pairs for one sample."""
         if not getattr(self, "enable_relations", False) or candidates is None:
             return {}
@@ -1574,7 +1573,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                 pairs.tail_prob,
             ]
         )
-        edges: Dict[str, List[Dict[str, Any]]] = {}
+        edges: dict[str, list[dict[str, Any]]] = {}
         relation_metadata = metadata.get("relation_metadata", {})
         relation_aliases = {
             f"{name}: {description}": name
@@ -1613,7 +1612,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                 "tail": (tail, t0, t1, float(tail_prob[pair_index])),
             })
 
-        out: Dict[str, Any] = {}
+        out: dict[str, Any] = {}
         for relation_type, relation_edges in edges.items():
             relation_edges = self._deduplicate_relation_edges(relation_edges)
             for edge in relation_edges:
@@ -1642,8 +1641,8 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
 
     @staticmethod
     def _deduplicate_relation_edges(
-        edges: List[Dict[str, Any]],
-    ) -> List[Dict[str, Any]]:
+        edges: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
         """Collapse overlap and repeated-mention relation cross-products.
 
         Relation proposals intentionally score a capped head×tail cross-product.
@@ -1659,7 +1658,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                 for edge in edges
             }
             canonical = {}
-            for coordinates, mention in mentions.items():
+            for coordinates in mentions:
                 start, end = coordinates
                 containing = [
                     candidate
@@ -1678,7 +1677,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
 
         head_canonical = canonical_mentions("head")
         tail_canonical = canonical_mentions("tail")
-        exact: Dict[Tuple[int, int, int, int], Dict[str, Any]] = {}
+        exact: dict[tuple[int, int, int, int], dict[str, Any]] = {}
         for edge in edges:
             head = head_canonical[(edge["head"][1], edge["head"][2])]
             tail = tail_canonical[(edge["tail"][1], edge["tail"][2])]
@@ -1691,7 +1690,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         def semantic_text(value: str) -> str:
             return " ".join(value.casefold().split())
 
-        semantic: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        semantic: dict[tuple[str, str], dict[str, Any]] = {}
         for edge in exact.values():
             key = (
                 semantic_text(edge["head"][0]),
@@ -1713,7 +1712,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
 
         # If one argument is a strict token-subset of another prediction with
         # the same opposite endpoint, retain the more complete mention.
-        kept: List[Dict[str, Any]] = []
+        kept: list[dict[str, Any]] = []
         values = list(semantic.values())
         for edge in values:
             head_tokens = set(semantic_text(edge["head"][0]).split())
@@ -1749,7 +1748,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         self,
         batch,
         sample_index: int,
-        core: Dict[str, Any],
+        core: dict[str, Any],
         candidates,
         offset: int,
         start_map,
@@ -1758,11 +1757,11 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         text_len: int,
         include_confidence: bool,
         include_spans: bool,
-        threshold: Optional[float] = None,
-        metadata: Optional[Dict[str, Any]] = None,
-        overlap_policy: Optional[str] = None,
-        packed_record_output: Optional[PackedRecordDecodeOutput] = None,
-    ) -> Dict[str, Any]:
+        threshold: float | None = None,
+        metadata: dict[str, Any] | None = None,
+        overlap_policy: str | None = None,
+        packed_record_output: PackedRecordDecodeOutput | None = None,
+    ) -> dict[str, Any]:
         """Decode record/event groups into public structure output shapes."""
         if not getattr(self, "enable_records", False):
             return {}
@@ -1782,7 +1781,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         )
         metadata = metadata or {}
         query_states_i = core["query_states"][sample_index]
-        out: Dict[str, Any] = {}
+        out: dict[str, Any] = {}
 
         def _format_field(
             spans,
@@ -1800,8 +1799,8 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
             is_scalar = fspec.cardinality.is_scalar or dtype == "str"
             choices = field_metadata.get("choices")
             validators = field_metadata.get("validators", ())
-            formatted: List[Tuple[str, float, int, int]] = []
-            prefix_choice_by_token: Optional[Dict[int, str]] = None
+            formatted: list[tuple[str, float, int, int]] = []
+            prefix_choice_by_token: dict[int, str] | None = None
             for span_index, (ts_raw, te_raw) in enumerate(spans):
                 ts, te = ts_raw - offset, te_raw - offset
                 if choices and te_raw <= offset:
@@ -2040,7 +2039,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
                 formatted, is_scalar, include_confidence, include_spans
             )
 
-        for group_index, (task_index, spec) in enumerate(
+        for group_index, (_task_index, spec) in enumerate(
             record_specs[sample_index].items()
         ):
             if packed_record_output is not None:
@@ -2065,7 +2064,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
             instances = []
             record_anchors = [record.anchor_span for record in decoded]
             for record_index, rec in enumerate(decoded):
-                inst: "OrderedDict[str, Any]" = OrderedDict()
+                inst: OrderedDict[str, Any] = OrderedDict()
                 # Emit every declared field in schema order (legacy shape):
                 # scalar -> str/None, list -> list[str] (possibly empty).
                 for fspec in spec.fields:
@@ -2088,7 +2087,7 @@ class BoundaryExtractor(ExtractorRuntimeMixin, BoundaryExtractorModel):
         return out
 
     @staticmethod
-    def _drop_prefix_anchored(decoded, spec, metadata: Dict[str, Any], offset: int):
+    def _drop_prefix_anchored(decoded, spec, metadata: dict[str, Any], offset: int):
         """Drop records whose anchor starts in the schema prefix, unless the anchor field takes ``choices``.
 
         A ``choices=`` field embeds its literals before the document, and every query's

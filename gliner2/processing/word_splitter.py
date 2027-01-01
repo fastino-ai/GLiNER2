@@ -13,12 +13,14 @@ from __future__ import annotations
 import re
 import sys
 import unicodedata
-from typing import Any, Callable, Iterator, List, Optional, Pattern, Tuple, Union
+from collections.abc import Callable, Iterator
+from re import Pattern
+from typing import Any
 
 from gliner2._native import FAST_CORE, FAST_WHITESPACE_AVAILABLE
 
-WordSplitter = Callable[[str, bool], Iterator[Tuple[str, int, int]]]
-WordSplitterSpec = Union[str, WordSplitter, type]
+WordSplitter = Callable[[str, bool], Iterator[tuple[str, int, int]]]
+WordSplitterSpec = str | WordSplitter | type
 
 # Precomputed compact Unicode combining-mark (General_Category M*) ranges for
 # fast cold-start import without scanning all 1,114,112 code points. For any
@@ -115,7 +117,7 @@ class _LazyPattern:
 
     def __init__(self, factory: Callable[[], Pattern[str]]):
         self._factory = factory
-        self._compiled: Optional[Pattern[str]] = None
+        self._compiled: Pattern[str] | None = None
 
     def __get__(self, obj: Any, objtype: Any = None) -> Pattern[str]:
         compiled = self._compiled
@@ -135,14 +137,14 @@ _EMAIL_LOCAL_CHARS = frozenset(
 
 def _find_email_candidates(
     text: str, domain_pattern: Pattern[str]
-) -> List[Tuple[int, int, int]]:
+) -> list[tuple[int, int, int]]:
     """Return sorted ``(local_start, at_pos, end_pos)`` for every valid email in ``text``.
 
     Runs in O(len(text)): because ``@`` belongs to neither the local-part nor
     domain character classes, the left and right scans around distinct ``@``
     characters are strictly disjoint.
     """
-    candidates: List[Tuple[int, int, int]] = []
+    candidates: list[tuple[int, int, int]] = []
     local_chars = _EMAIL_LOCAL_CHARS
     pos = 0
     while True:
@@ -186,13 +188,13 @@ class WhitespaceTokenSplitter:
 
     def split_lists(
         self, text: str, lower: bool = True
-    ) -> Tuple[List[str], List[int], List[int]]:
+    ) -> tuple[list[str], list[int], list[int]]:
         """Return ``(tokens, starts, ends)`` lists directly without tuple boxing."""
         if FAST_WHITESPACE_AVAILABLE:
             return FAST_CORE.split_whitespace(text, lower)
-        tokens: List[str] = []
-        starts: List[int] = []
-        ends: List[int] = []
+        tokens: list[str] = []
+        starts: list[int] = []
+        ends: list[int] = []
         if "@" not in text:
             pattern = self._PATTERN
             if lower:
@@ -212,7 +214,7 @@ class WhitespaceTokenSplitter:
             ends.append(end)
         return tokens, starts, ends
 
-    def __call__(self, text: str, lower: bool = True) -> Iterator[Tuple[str, int, int]]:
+    def __call__(self, text: str, lower: bool = True) -> Iterator[tuple[str, int, int]]:
         # Match against the original text (the pattern is already case-insensitive)
         # so offsets index the caller's string, then lower-case only the token
         # value. Lower-casing the text first is unsafe because Unicode case
@@ -220,10 +222,10 @@ class WhitespaceTokenSplitter:
         # corrupt the recorded start/end offsets.
         if FAST_WHITESPACE_AVAILABLE:
             tokens, starts, ends = FAST_CORE.split_whitespace(text, lower)
-            return zip(tokens, starts, ends)
+            return zip(tokens, starts, ends, strict=True)
         return self._iter_python(text, lower)
 
-    def _iter_python(self, text: str, lower: bool = True) -> Iterator[Tuple[str, int, int]]:
+    def _iter_python(self, text: str, lower: bool = True) -> Iterator[tuple[str, int, int]]:
         pattern = self._PATTERN
         candidates = (
             _find_email_candidates(text, self._EMAIL_DOMAIN_PATTERN) if "@" in text else None
@@ -275,13 +277,13 @@ class CharLevelSplitter:
 
     def split_lists(
         self, text: str, lower: bool = True
-    ) -> Tuple[List[str], List[int], List[int]]:
+    ) -> tuple[list[str], list[int], list[int]]:
         """Return ``(tokens, starts, ends)`` lists directly without tuple boxing."""
         if FAST_CORE is not None:
             return FAST_CORE.split_char(text, lower)
-        tokens: List[str] = []
-        starts: List[int] = []
-        ends: List[int] = []
+        tokens: list[str] = []
+        starts: list[int] = []
+        ends: list[int] = []
         if lower:
             for m in self._PATTERN.finditer(text):
                 tokens.append(m.group().lower())
@@ -294,13 +296,13 @@ class CharLevelSplitter:
                 ends.append(m.end())
         return tokens, starts, ends
 
-    def __call__(self, text: str, lower: bool = True) -> Iterator[Tuple[str, int, int]]:
+    def __call__(self, text: str, lower: bool = True) -> Iterator[tuple[str, int, int]]:
         if FAST_CORE is not None:
             tokens, starts, ends = FAST_CORE.split_char(text, lower)
-            return zip(tokens, starts, ends)
+            return zip(tokens, starts, ends, strict=True)
         return self._iter_python(text, lower)
 
-    def _iter_python(self, text: str, lower: bool = True) -> Iterator[Tuple[str, int, int]]:
+    def _iter_python(self, text: str, lower: bool = True) -> Iterator[tuple[str, int, int]]:
         pattern = self._PATTERN
         if lower:
             for m in pattern.finditer(text):
@@ -318,7 +320,7 @@ DEFAULT_WORD_SPLITTER = "whitespace"
 
 
 def resolve_word_splitter(
-    word_splitter: Optional[WordSplitterSpec] = None,
+    word_splitter: WordSplitterSpec | None = None,
 ) -> WordSplitter:
     """Resolve a built-in name, class, or callable to a splitter instance."""
     if word_splitter is None:
@@ -348,7 +350,7 @@ def resolve_word_splitter(
     )
 
 
-def word_splitter_from(owner: Any) -> Optional[WordSplitter]:
+def word_splitter_from(owner: Any) -> WordSplitter | None:
     """Return the active splitter on a model or facade, if one is attached."""
     processor = getattr(owner, "processor", None)
     if processor is None:

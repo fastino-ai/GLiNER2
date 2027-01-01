@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, FrozenSet, Hashable, Iterable, List, Sequence, Tuple
+from typing import Any
 
 from ..candidates import EdgeCandidate, JointProblem, NodeCandidate
 from ..constraints import InverseRelation, SymmetricRelation
@@ -11,8 +12,8 @@ from ..constraints import InverseRelation, SymmetricRelation
 
 @dataclass(frozen=True)
 class JointSolution:
-    nodes: Tuple[NodeCandidate, ...]
-    edges: Tuple[EdgeCandidate, ...]
+    nodes: tuple[NodeCandidate, ...]
+    edges: tuple[EdgeCandidate, ...]
     score: float
     # False signals that the decoder could not produce a constraint-satisfying
     # non-trivial assignment and fell back (e.g. to the empty solution). A
@@ -21,7 +22,7 @@ class JointSolution:
     feasible: bool = True
 
     @property
-    def node_ids(self) -> FrozenSet[Hashable]:
+    def node_ids(self) -> frozenset[Hashable]:
         return frozenset(node.candidate_id for node in self.nodes)
 
 
@@ -77,12 +78,12 @@ class BaseOptimizer:
         ``validate`` hooks (e.g. symmetric/inverse completeness), so a returned
         solution is never allowed to silently violate a declared constraint.
         """
-        accepted_nodes: List[NodeCandidate] = []
+        accepted_nodes: list[NodeCandidate] = []
         for node in solution.nodes:
             if not self.allow_node(problem, node, accepted_nodes + [node], solution.edges):
                 return False
             accepted_nodes.append(node)
-        accepted_edges: List[EdgeCandidate] = []
+        accepted_edges: list[EdgeCandidate] = []
         for edge in solution.edges:
             if not self.allow_edge(problem, edge, list(solution.nodes), accepted_edges):
                 return False
@@ -121,7 +122,7 @@ class BaseOptimizer:
         )
 
     @staticmethod
-    def edge_usage(edge: EdgeCandidate) -> FrozenSet[Hashable]:
+    def edge_usage(edge: EdgeCandidate) -> frozenset[Hashable]:
         keys = set(edge.exclusion_keys)
         if edge.count_choice is not None:
             keys.add(("count-choice",) + edge.count_choice)
@@ -159,7 +160,8 @@ class BaseOptimizer:
                     tail_entity_probability=source.head_entity_probability,
                     count_probability=source.count_probability, derived=True,
                     candidate_id=("derived", relation, head, tail))
-                companions.append(derived); keys.add(key)
+                companions.append(derived)
+                keys.add(key)
         chosen_edges = tuple(sorted(chosen + companions,
             key=lambda e: (e.relation_type, str(e.head), str(e.tail), e.derived)))
         return JointSolution(nodes, chosen_edges, float(score))

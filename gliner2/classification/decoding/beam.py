@@ -9,8 +9,6 @@ a violating assignment as if it were feasible.
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from .base import Solution
 
 
@@ -21,7 +19,7 @@ def _signature(chosen, order):
 class BeamDecoder:
     name = "beam"
 
-    def decode(self, problem, *, beam_size: int = 16) -> Optional[Solution]:
+    def decode(self, problem, *, beam_size: int = 16) -> Solution | None:
         """Return the best feasible Solution in the beam, or None at a dead end."""
         order = sorted(
             problem.task_order,

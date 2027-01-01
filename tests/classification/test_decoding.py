@@ -14,7 +14,6 @@ from gliner2.classification.compiler import compile_schema
 from gliner2.classification.constraints import DictAssignment
 from gliner2.classification.decoding import (
     BeamDecoder,
-    ExactDecoder,
     IndependentDecoder,
     MinViolationsDecoder,
     build_problem,

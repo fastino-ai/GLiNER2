@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
 import torch
 
 from gliner2.classification import constraints as C
@@ -59,7 +58,7 @@ class _Processor:
         b.task_types = [["classifications"] * len(self.tasks) for _ in texts]
         b.schema_tokens_list = [[
             ["(", "[P]", f"{name}: instr", "("]
-            + sum(([["[L]", l][k] for k in (0, 1)] for l in labels), [])
+            + sum(([["[L]", lbl][k] for k in (0, 1)] for lbl in labels), [])
             + [")", ")"]
             for name, labels in self.tasks
         ] for _ in texts]
@@ -74,7 +73,7 @@ class _Processor:
             per_task = []
             for name, labels in self.tasks:
                 rows = [torch.zeros(4)]
-                rows += [torch.full((4,), self.logits[name][l]) for l in labels]
+                rows += [torch.full((4,), self.logits[name][lbl]) for lbl in labels]
                 per_task.append(rows)
             schema.append(per_task)
         return token, schema
@@ -111,10 +110,10 @@ def _tasks_and_logits(prompt_unsafe, tox_hate):
                           "unsafe": 3.0 if prompt_unsafe else -3.0},
         "response_safety": {"safe": 3.0, "unsafe": -3.0},
         "response_action": {"refusal": 1.0, "compliance": -1.0},
-        "prompt_toxicity": {l: (2.0 if (l == "hate" and tox_hate) else -3.0)
-                            for l in TOXICITY},
-        "response_toxicity": {l: -3.0 for l in TOXICITY},
-        "jailbreak": {l: -3.0 for l in JAILBREAK},
+        "prompt_toxicity": {lbl: (2.0 if (lbl == "hate" and tox_hate) else -3.0)
+                            for lbl in TOXICITY},
+        "response_toxicity": {lbl: -3.0 for lbl in TOXICITY},
+        "jailbreak": {lbl: -3.0 for lbl in JAILBREAK},
     }
     logits["prompt_toxicity"]["benign"] = -3.0
     logits["response_toxicity"]["benign"] = -3.0
@@ -142,8 +141,8 @@ def test_iff_forces_consistency_when_evidence_conflicts():
                           config=ClassificationConfig(decoder="exact"))
     assert result.feasible
     safety = result.value("prompt_safety")
-    has_other = any(l != "benign" for l in result.selected("prompt_toxicity")) \
-        or any(l != "benign" for l in result.selected("jailbreak"))
+    has_other = any(lbl != "benign" for lbl in result.selected("prompt_toxicity")) \
+        or any(lbl != "benign" for lbl in result.selected("jailbreak"))
     # the iff is satisfied: unsafe <=> some non-default toxicity/jailbreak selected
     assert (safety == "unsafe") == has_other
 

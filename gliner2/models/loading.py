@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Dict, Mapping, MutableMapping, Tuple
+from collections.abc import Mapping, MutableMapping
+from typing import Any
 
 import torch
 from huggingface_hub import hf_hub_download
 from huggingface_hub.errors import EntryNotFoundError, LocalEntryNotFoundError
 from safetensors.torch import load_file
-
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ def split_load_kwargs(
     kwargs: Mapping[str, Any],
     *,
     context: str = "from_pretrained",
-) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Validate and split model options from Hub-only options."""
     unknown = sorted(set(kwargs) - LOAD_OPTIONS)
     if unknown:
@@ -70,7 +70,7 @@ def split_load_kwargs(
 
 def pop_attention_backend(
     model_options: MutableMapping[str, Any],
-) -> Tuple[str | None, bool | None]:
+) -> tuple[str | None, bool | None]:
     """Resolve the unified backend option and legacy FlashDeBERTa alias."""
     backend = model_options.pop("attention_backend", None)
     legacy_flash = model_options.pop("use_flashdeberta", None)
@@ -105,7 +105,7 @@ def pop_attention_backend(
 
 def pop_disentangled_flash_options(
     model_options: MutableMapping[str, Any],
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Map ``disentangled_flash_*`` load options to enable kwargs."""
     options = {}
     if "disentangled_flash_packed" in model_options:

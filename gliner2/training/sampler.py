@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import math
-from typing import Iterator, Optional, Sequence
+from collections.abc import Iterator, Sequence
 
 import torch
 import torch.distributed as dist
@@ -81,8 +80,8 @@ class DistributedLengthGroupedSampler(LengthGroupedSampler):
         lengths: Sequence[int],
         batch_size: int,
         *,
-        num_replicas: Optional[int] = None,
-        rank: Optional[int] = None,
+        num_replicas: int | None = None,
+        rank: int | None = None,
         window_batches: int = 50,
         seed: int = 0,
     ) -> None:
@@ -121,8 +120,6 @@ class DistributedLengthGroupedSampler(LengthGroupedSampler):
         return iter(index for batch in self._rank_batches() for index in batch)
 
     def __len__(self) -> int:
-        total_batches = math.ceil(len(self.lengths) / self.batch_size)
-        rank_batches = total_batches // self.num_replicas
         # All assigned batches are full except possibly the final global batch.
         # Compute exactly because DataLoader uses this for its own length.
         return sum(len(batch) for batch in self._rank_batches())

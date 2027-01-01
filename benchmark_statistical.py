@@ -21,14 +21,12 @@ import argparse
 import json
 import math
 import random
-import time
 import statistics
-import sys
+import time
 from collections import OrderedDict
 
 import torch
 from scipy import stats as sp_stats
-
 
 # ─── Helpers ──────────────────────────────────────────────────────
 
@@ -64,7 +62,7 @@ def collect(fn, n_warmup, n_iter):
 
 def paired_test(old_times, new_times):
     """Paired t-test on matched samples. Returns (t_stat, p_value, mean_diff, ci95_diff)."""
-    diffs = [o - n for o, n in zip(old_times, new_times)]
+    diffs = [o - n for o, n in zip(old_times, new_times, strict=True)]
     n = len(diffs)
     mean_d = statistics.mean(diffs)
     se_d = statistics.stdev(diffs) / math.sqrt(n)
@@ -150,9 +148,11 @@ def run_e2e(n_iter, n_warmup):
 def run_micro(n_iter, n_warmup):
     """Run micro-benchmarks with interleaved old/new for paired comparison."""
     import copy
+
+    from torch.utils.data import DataLoader
+
     from gliner2 import GLiNER2
     from gliner2.training.trainer import ExtractorCollator
-    from torch.utils.data import DataLoader
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = GLiNER2.from_pretrained("fastino/gliner2-base-v1")
@@ -275,14 +275,26 @@ def _interleaved(old_fn, new_fn, n_warmup, n_iter):
     for _ in range(n_iter):
         # Randomize order each iteration to eliminate systematic bias
         if random.random() < 0.5:
-            sync(); t0 = time.perf_counter(); old_fn(); sync()
+            sync()
+            t0 = time.perf_counter()
+            old_fn()
+            sync()
             old_times.append((time.perf_counter() - t0) * 1000)
-            sync(); t0 = time.perf_counter(); new_fn(); sync()
+            sync()
+            t0 = time.perf_counter()
+            new_fn()
+            sync()
             new_times.append((time.perf_counter() - t0) * 1000)
         else:
-            sync(); t0 = time.perf_counter(); new_fn(); sync()
+            sync()
+            t0 = time.perf_counter()
+            new_fn()
+            sync()
             new_times.append((time.perf_counter() - t0) * 1000)
-            sync(); t0 = time.perf_counter(); old_fn(); sync()
+            sync()
+            t0 = time.perf_counter()
+            old_fn()
+            sync()
             old_times.append((time.perf_counter() - t0) * 1000)
 
     return old_times, new_times
@@ -345,8 +357,10 @@ def compare(baseline_path, optimized_path):
             speedup = m_old / m_new if m_new > 0 else float('inf')
 
             sig = "*" if p_val < 0.05 else " "
-            if p_val < 0.01: sig = "**"
-            if p_val < 0.001: sig = "***"
+            if p_val < 0.01:
+                sig = "**"
+            if p_val < 0.001:
+                sig = "***"
 
             print(f"{name:<30} {m_old:>6.4f}±{ci_old:>6.4f}ms  {m_new:>6.4f}±{ci_new:>6.4f}ms  "
                   f"{mean_diff:>+7.4f}±{hw:>6.4f}ms  {speedup:>7.1f}x  {fmt_p(p_val):>9}{sig}")

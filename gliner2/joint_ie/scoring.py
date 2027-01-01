@@ -7,8 +7,9 @@ boundary checkpoints produce sparse ``CandidateScoreSet`` objects.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any
 
 import torch
 
@@ -34,9 +35,9 @@ class TaskLattice:
 
     name: str
     task_type: str
-    roles: Tuple[str, ...]
-    count_hypotheses: List[CountHypothesis]
-    schema_tokens: Tuple[str, ...] = ()
+    roles: tuple[str, ...]
+    count_hypotheses: list[CountHypothesis]
+    schema_tokens: tuple[str, ...] = ()
 
 
 @dataclass
@@ -44,15 +45,15 @@ class ScoreLattice:
     """Dense scores and exact caller-coordinate metadata for one document."""
 
     text: str
-    text_tokens: Tuple[str, ...]
-    start_mappings: Tuple[int, ...]
-    end_mappings: Tuple[int, ...]
+    text_tokens: tuple[str, ...]
+    start_mappings: tuple[int, ...]
+    end_mappings: tuple[int, ...]
     span_starts: torch.Tensor
     span_ends: torch.Tensor
     valid_span_mask: torch.Tensor
-    tasks: List[TaskLattice]
+    tasks: list[TaskLattice]
     schema: Any = None
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
     def length(self) -> int:
@@ -71,7 +72,7 @@ class ScoreLattice:
                 return task
         raise KeyError(name)
 
-    def top_entities(self, entity_type: str, k: Optional[int] = None):
+    def top_entities(self, entity_type: str, k: int | None = None):
         task = next((task for task in self.tasks if task.task_type == "entities"), None)
         if task is None or entity_type not in task.roles:
             return []
@@ -83,7 +84,7 @@ class ScoreLattice:
         rows.sort(key=lambda row: (-row[1], row[0].start, row[0].end))
         return rows if k is None else rows[:max(0, k)]
 
-    def _top_role(self, relation: str, slot: int, role: int, k: Optional[int]):
+    def _top_role(self, relation: str, slot: int, role: int, k: int | None):
         task = self._task(relation, "relations")
         rows = []
         for hypothesis in task.count_hypotheses:
@@ -97,10 +98,10 @@ class ScoreLattice:
         rows.sort(key=lambda row: (-row[1], -row[3], row[0].start, row[0].end, row[2]))
         return rows if k is None else rows[:max(0, k)]
 
-    def top_heads(self, relation: str, slot: int = 0, k: Optional[int] = None):
+    def top_heads(self, relation: str, slot: int = 0, k: int | None = None):
         return self._top_role(relation, slot, 0, k)
 
-    def top_tails(self, relation: str, slot: int = 0, k: Optional[int] = None):
+    def top_tails(self, relation: str, slot: int = 0, k: int | None = None):
         return self._top_role(relation, slot, 1, k)
 
 
@@ -118,7 +119,7 @@ _DTYPE_NAMES = {
 }
 
 
-def resolve_device(model: Any, requested: Optional[Union[str, torch.device]] = None) -> torch.device:
+def resolve_device(model: Any, requested: str | torch.device | None = None) -> torch.device:
     if requested is not None:
         return torch.device(requested)
     try:
@@ -127,7 +128,7 @@ def resolve_device(model: Any, requested: Optional[Union[str, torch.device]] = N
         return torch.device("cpu")
 
 
-def resolve_dtype(model: Any, requested: Optional[Union[str, torch.dtype]] = None) -> torch.dtype:
+def resolve_dtype(model: Any, requested: str | torch.dtype | None = None) -> torch.dtype:
     if isinstance(requested, torch.dtype):
         return requested
     if isinstance(requested, str):
@@ -150,7 +151,7 @@ def _schema_dict(schema: Any) -> Any:
     return schema
 
 
-def _field_names(schema_tokens: Sequence[str]) -> Tuple[str, ...]:
+def _field_names(schema_tokens: Sequence[str]) -> tuple[str, ...]:
     markers = {"[E]", "[C]", "[R]"}
     return tuple(
         schema_tokens[index + 1]
@@ -168,8 +169,8 @@ def _task_name(schema_tokens: Sequence[str], fallback: str) -> str:
 class RawScorer:
     """Compose around an existing span or boundary extractor model."""
 
-    def __init__(self, model: Any, *, device: Optional[Union[str, torch.device]] = None,
-                 dtype: Optional[Union[str, torch.dtype]] = None):
+    def __init__(self, model: Any, *, device: str | torch.device | None = None,
+                 dtype: str | torch.dtype | None = None):
         self.model = model
         self.processor = model.processor
         self.device = resolve_device(model, device)
@@ -177,19 +178,19 @@ class RawScorer:
 
     def to(
         self,
-        device: Optional[Union[str, torch.device]] = None,
-        dtype: Optional[Union[str, torch.dtype]] = None,
-    ) -> "RawScorer":
+        device: str | torch.device | None = None,
+        dtype: str | torch.dtype | None = None,
+    ) -> RawScorer:
         target_device = resolve_device(self.model, device or self.device)
         target_dtype = resolve_dtype(self.model, dtype or self.dtype)
-        kwargs: Dict[str, Any] = {"device": target_device}
+        kwargs: dict[str, Any] = {"device": target_device}
         if target_dtype is not None:
             kwargs["dtype"] = target_dtype
         self.model.to(**kwargs)
         self.device, self.dtype = target_device, target_dtype
         return self
 
-    def eval(self) -> "RawScorer":
+    def eval(self) -> RawScorer:
         self.model.eval()
         if hasattr(self.processor, "change_mode"):
             self.processor.change_mode(is_training=False)
@@ -197,9 +198,9 @@ class RawScorer:
 
     @torch.inference_mode()
     def score(self, text: str, schema: Any, *, count_top_k: int = 2,
-              max_len: Optional[int] = None,
-              top_k_roles: Optional[int] = None,
-              relation_pair_cap: Optional[int] = None) -> Any:
+              max_len: int | None = None,
+              top_k_roles: int | None = None,
+              relation_pair_cap: int | None = None) -> Any:
         return self.batch_score([text], schema, batch_size=1, max_len=max_len,
                                 count_top_k=count_top_k,
                                 top_k_roles=top_k_roles,
@@ -211,13 +212,13 @@ class RawScorer:
         texts: Sequence[str],
         schemas: Any,
         *,
-        batch_size: Optional[int] = None,
-        max_len: Optional[int] = None,
+        batch_size: int | None = None,
+        max_len: int | None = None,
         count_top_k: int = 2,
-        top_k_roles: Optional[int] = None,
-        relation_pair_cap: Optional[int] = None,
-        hidden_states: Optional[Sequence[torch.Tensor]] = None,
-    ) -> List[Any]:
+        top_k_roles: int | None = None,
+        relation_pair_cap: int | None = None,
+        hidden_states: Sequence[torch.Tensor] | None = None,
+    ) -> list[Any]:
         """Score documents, using exactly one encoder pass for each model batch.
 
         Args:
@@ -275,12 +276,12 @@ class RawScorer:
                 hidden_states=hidden_states,
             )
 
-        results: List[ScoreLattice] = []
+        results: list[ScoreLattice] = []
         for offset in range(0, len(texts), size):
             chunk_texts = texts[offset:offset + size]
             chunk_schemas = schema_dicts[offset:offset + size]
             batch = self.processor.collate_fn_inference(
-                list(zip(chunk_texts, chunk_schemas)), max_len=effective_max_len
+                list(zip(chunk_texts, chunk_schemas, strict=True)), max_len=effective_max_len
             )
             batch = batch.to(
                 self.device,
@@ -309,20 +310,20 @@ class RawScorer:
         schema_dicts: Sequence[Mapping[str, Any]],
         *,
         batch_size: int,
-        max_len: Optional[int],
-        top_k_roles: Optional[int],
-        relation_pair_cap: Optional[int],
-        hidden_states: Optional[Sequence[torch.Tensor]] = None,
-    ) -> List[Any]:
+        max_len: int | None,
+        top_k_roles: int | None,
+        relation_pair_cap: int | None,
+        hidden_states: Sequence[torch.Tensor] | None = None,
+    ) -> list[Any]:
         """Score boundary checkpoints into architecture-neutral sparse sets."""
-        results: List[Any] = []
+        results: list[Any] = []
         for offset in range(0, len(texts), batch_size):
             chunk_texts = list(texts[offset:offset + batch_size])
             chunk_schemas = list(
                 schema_dicts[offset:offset + batch_size]
             )
             batch = self.processor.collate_fn_inference(
-                list(zip(chunk_texts, chunk_schemas)),
+                list(zip(chunk_texts, chunk_schemas, strict=True)),
                 max_len=max_len,
                 architecture="boundary",
             )
@@ -361,8 +362,8 @@ class RawScorer:
         index: int,
         core: Mapping[str, Any],
         candidates: Any,
-        top_k_roles: Optional[int],
-        relation_pair_cap: Optional[int],
+        top_k_roles: int | None,
+        relation_pair_cap: int | None,
     ) -> Any:
         from gliner2.joint_ie.candidate_scores import (
             MentionScore,
@@ -391,8 +392,8 @@ class RawScorer:
             for name, spec in compiled_entity_specs.items()
         }
 
-        extra_mentions: List[MentionScore] = []
-        relation_edges: List[ScoredRelationEdge] = []
+        extra_mentions: list[MentionScore] = []
+        relation_edges: list[ScoredRelationEdge] = []
         if (
             getattr(self.model, "enable_relations", False)
             and core["rel_specs"][index]
@@ -441,11 +442,11 @@ class RawScorer:
         candidates: Any,
         token_offset: int,
         text_length: int,
-        entity_thresholds: Mapping[str, Optional[float]],
-        entity_candidate_thresholds: Mapping[str, Optional[float]],
-        top_k_roles: Optional[int],
-        relation_pair_cap: Optional[int],
-    ) -> Tuple[List[Any], List[Any]]:
+        entity_thresholds: Mapping[str, float | None],
+        entity_candidate_thresholds: Mapping[str, float | None],
+        top_k_roles: int | None,
+        relation_pair_cap: int | None,
+    ) -> tuple[list[Any], list[Any]]:
         """Score sparse relation pairs and their typed entity endpoints."""
         from gliner2.joint_ie.candidate_scores import (
             MentionScore,
@@ -527,8 +528,8 @@ class RawScorer:
             if spec["task_type"] == "entities"
         }
         relation_specs = compiled_relation_specs
-        endpoint_pairs: List[Tuple[int, int]] = []
-        endpoint_requirements: set[Tuple[str, int, int]] = set()
+        endpoint_pairs: list[tuple[int, int]] = []
+        endpoint_requirements: set[tuple[str, int, int]] = set()
         for pair_index in range(len(pairs)):
             relation_type = pairs.relation_types[pair_index]
             relation_spec = relation_specs.get(relation_type)
@@ -588,7 +589,7 @@ class RawScorer:
         pair_column = {
             pair: column for column, pair in enumerate(unique_pairs)
         }
-        extra_mentions: List[MentionScore] = []
+        extra_mentions: list[MentionScore] = []
         for entity_type, start, end in sorted(endpoint_requirements):
             local_start, local_end = start - token_offset, end - token_offset
             if not (0 <= local_start < local_end <= text_length):
@@ -619,7 +620,7 @@ class RawScorer:
             )
 
         mention_keys = {mention.key for mention in extra_mentions}
-        edges: List[ScoredRelationEdge] = []
+        edges: list[ScoredRelationEdge] = []
         for pair_index in range(len(pairs)):
             relation_type = pairs.relation_types[pair_index]
             relation_spec = relation_specs.get(relation_type)
@@ -724,7 +725,7 @@ class RawScorer:
         token_schemas = batch.schema_tokens_list[index]
 
         for task_index, (tokens, task_type, embeddings) in enumerate(
-            zip(token_schemas, task_types, schema_embs)
+            zip(token_schemas, task_types, schema_embs, strict=True)
         ):
             fields = _field_names(tokens)
             if not embeddings or not fields:
@@ -743,7 +744,7 @@ class RawScorer:
                         float(torch.logit(prob.clamp(1e-7, 1 - 1e-7)).detach().cpu()),
                         float(prob.detach().cpu()),
                     )
-                    for prob, count in zip(values, indices)
+                    for prob, count in zip(values, indices, strict=True)
                 ]
 
             hypothesis_specs = []
@@ -785,9 +786,9 @@ class RawScorer:
                     ~valid.unsqueeze(0), -torch.inf
                 )
 
-        tasks: List[TaskLattice] = []
+        tasks: list[TaskLattice] = []
         for task_index, tokens, task_type, fields, hypothesis_specs in task_specs:
-            count_scores: List[CountHypothesis] = []
+            count_scores: list[CountHypothesis] = []
             for (
                 count, count_logit, count_probability, query_slice, slots, roles
             ) in hypothesis_specs:

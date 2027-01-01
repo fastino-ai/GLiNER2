@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Optional
 
 import torch
 import torch.nn as nn
@@ -33,7 +32,7 @@ def _masked_fill_min(logits: torch.Tensor, keep_mask: torch.BoolTensor) -> torch
 
 
 class BoundaryQueryHead(nn.Module):
-    def __init__(self, hidden_size: int, boundary_dim: int, query_dim: Optional[int] = None, dropout: float = 0.1):
+    def __init__(self, hidden_size: int, boundary_dim: int, query_dim: int | None = None, dropout: float = 0.1):
         super().__init__()
         self.boundary_dim = boundary_dim
         q_dim = query_dim if query_dim is not None else hidden_size

@@ -4,7 +4,6 @@ import subprocess
 import sys
 import textwrap
 
-
 SERVING_MODULES = (
     "gliner2",
     "gliner2.processor",

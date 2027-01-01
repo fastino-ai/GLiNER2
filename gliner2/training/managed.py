@@ -15,10 +15,10 @@ import random
 import shutil
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Protocol
 
 from gliner2.training.config import TrainingConfig
 from gliner2.training.data import InputExample

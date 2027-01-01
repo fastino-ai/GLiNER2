@@ -12,13 +12,13 @@ import torch
 
 from gliner2.configuration import BoundaryHeadSettings
 from gliner2.models.boundary.model import BoundaryHead, decode_candidates
+from gliner2.processing.targets import MentionTarget, TargetGraph, pad_target_graphs
 from gliner2.training.metrics import (
     candidate_oracle_recall,
     exact_span_counts,
     f1_from_counts,
     gold_from_target_graphs,
 )
-from gliner2.processing.targets import MentionTarget, TargetGraph, pad_target_graphs
 
 GOLD = {
     (0, 0): [(0, 1), (3, 41)],       # one-token and 38-token span

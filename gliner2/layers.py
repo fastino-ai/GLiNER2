@@ -1,7 +1,7 @@
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from typing import Optional
 
 
 class CompileSafeGRU(nn.Module):
@@ -353,7 +353,7 @@ class CountLSTMoE(nn.Module):
 
 
 def create_projection_layer(
-    hidden_size: int, dropout: float, out_dim: Optional[int] = None
+    hidden_size: int, dropout: float, out_dim: int | None = None
 ) -> nn.Sequential:
     """Creates a two-layer projection network with ReLU activation and dropout.
 
@@ -453,7 +453,7 @@ class SpanMarkerV0(nn.Module):
         self,
         h: torch.Tensor,
         queries: torch.Tensor,
-        text_lengths: Optional[torch.Tensor] = None,
+        text_lengths: torch.Tensor | None = None,
         *,
         mask_invalid: bool = True,
     ) -> torch.Tensor:
@@ -572,7 +572,7 @@ class SpanMarkerV0(nn.Module):
         if T == 0:
             return [
                 t.new_empty((q.shape[0], 0, W))
-                for t, q in zip(token_embs_list, query_embs_list)
+                for t, q in zip(token_embs_list, query_embs_list, strict=True)
             ]
 
         start_rep = self.project_start(packed_h).relu()
@@ -608,7 +608,7 @@ class SpanMarkerV0(nn.Module):
         results = []
         t_off = 0
         q_off = 0
-        for tl, ql in zip(text_lengths, query_counts):
+        for tl, ql in zip(text_lengths, query_counts, strict=True):
             if tl == 0 or ql == 0:
                 results.append(packed_h.new_empty((ql, tl, W)))
                 t_off += tl
@@ -679,7 +679,7 @@ class SpanRepLayer(nn.Module):
         self,
         x: torch.Tensor,
         queries: torch.Tensor,
-        text_lengths: Optional[torch.Tensor] = None,
+        text_lengths: torch.Tensor | None = None,
         *,
         mask_invalid: bool = True,
     ) -> torch.Tensor:

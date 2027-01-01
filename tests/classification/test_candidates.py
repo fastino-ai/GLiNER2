@@ -10,7 +10,6 @@ from itertools import combinations
 import pytest
 
 from gliner2.classification.candidates import (
-    LocalAssignment,
     enumerate_locals,
     retain,
     task_utilities,
@@ -19,7 +18,7 @@ from gliner2.classification.schema import LabelSpec, TaskSpec
 
 
 def _spec(name, labels, **kw):
-    return TaskSpec(name, tuple(LabelSpec(l) for l in labels), **kw)
+    return TaskSpec(name, tuple(LabelSpec(lbl) for lbl in labels), **kw)
 
 
 def _all_subsets(items):
@@ -38,7 +37,7 @@ def test_centering_inert_for_exclusive_tasks():
     ulo = task_utilities(lo, logits)
     uhi = task_utilities(hi, logits)
     # every label re-scored by the same constant -> order preserved
-    deltas = {l: ulo[l] - uhi[l] for l in logits}
+    deltas = {lbl: ulo[lbl] - uhi[lbl] for lbl in logits}
     assert math.isclose(min(deltas.values()), max(deltas.values()), rel_tol=1e-9)
     assert (sorted(ulo, key=ulo.get) == sorted(uhi, key=uhi.get))
 
@@ -117,7 +116,7 @@ def _brute_best_by_bound(retained, bound, utils, minl, maxl):
         if not (minl <= len(s) <= maxl):
             continue
         key = frozenset(s) & bound
-        u = sum(utils[l] for l in s)
+        u = sum(utils[lbl] for lbl in s)
         if key not in best or u > best[key] + 1e-12:
             best[key] = u
     return best
@@ -129,8 +128,8 @@ def test_enumeration_matches_brute_force_per_bound_subset():
         n = rng.randint(2, 5)
         labels = [f"l{i}" for i in range(n)]
         retained = frozenset(labels)
-        bound = frozenset(l for l in labels if rng.random() < 0.5)
-        utils = {l: round(rng.uniform(-2, 2), 3) for l in labels}
+        bound = frozenset(lbl for lbl in labels if rng.random() < 0.5)
+        utils = {lbl: round(rng.uniform(-2, 2), 3) for lbl in labels}
         minl = rng.randint(0, n)
         maxl = rng.randint(minl, n)
         if minl == 1 and maxl == 1:

@@ -8,8 +8,6 @@ span still contributes finite negative supervision without NaNs.
 
 from __future__ import annotations
 
-from typing import Optional
-
 import torch
 import torch.nn.functional as F
 
@@ -39,7 +37,7 @@ def _safe_bce(logits: torch.Tensor, targets: torch.Tensor, keep: torch.BoolTenso
 def _reduce(
     elementwise: torch.Tensor,
     keep: torch.BoolTensor,
-    query_mask: Optional[torch.BoolTensor],
+    query_mask: torch.BoolTensor | None,
     mode: str,
 ) -> torch.Tensor:
     """Reduce a masked ``[B, Q, N]`` loss globally, per query, or by sum."""
@@ -68,7 +66,7 @@ def balanced_multilabel_bce(
     valid_mask: torch.BoolTensor,
     *,
     negative_weight: float = 1.0,
-    query_mask: Optional[torch.BoolTensor] = None,
+    query_mask: torch.BoolTensor | None = None,
     reduction: str = "global",
 ) -> torch.Tensor:
     """Mean multi-label BCE over valid positions.
@@ -92,7 +90,7 @@ def asymmetric_focal_loss(
     gamma_negative: float = 2.0,
     clip: float = 0.05,
     negative_weight: float = 1.0,
-    query_mask: Optional[torch.BoolTensor] = None,
+    query_mask: torch.BoolTensor | None = None,
     reduction: str = "global",
 ) -> torch.Tensor:
     """Asymmetric focal loss for imbalanced multi-label boundary targets."""
@@ -221,9 +219,9 @@ def candidate_pair_loss(
     logits: torch.Tensor,             # [B, Q, C]
     labels: torch.Tensor,             # [B, Q, C]
     valid_mask: torch.BoolTensor,     # [B, Q, C]
-    hard_negative_mask: Optional[torch.BoolTensor] = None,
+    hard_negative_mask: torch.BoolTensor | None = None,
     *,
-    query_mask: Optional[torch.BoolTensor] = None,
+    query_mask: torch.BoolTensor | None = None,
     reduction: str = "global",
     query_axis: int = 1,
     candidate_axis: int = 2,

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from typing import List, Optional
 
 
 @dataclass
@@ -115,8 +114,8 @@ class TrainingConfig:
     warmup_ratio: float = 0.1
     warmup_steps: int = 0
     num_cycles: float = 0.5
-    fp16: Optional[bool] = None
-    bf16: Optional[bool] = None
+    fp16: bool | None = None
+    bf16: bool | None = None
     eval_strategy: str = "steps"
     eval_steps: int = 500
     save_total_limit: int = 3
@@ -126,11 +125,11 @@ class TrainingConfig:
     logging_steps: int = 1
     logging_first_step: bool = True
     report_to_wandb: bool = False
-    wandb_project: Optional[str] = None
-    wandb_entity: Optional[str] = None
-    wandb_run_name: Optional[str] = None
-    wandb_tags: List[str] = field(default_factory=list)
-    wandb_notes: Optional[str] = None
+    wandb_project: str | None = None
+    wandb_entity: str | None = None
+    wandb_run_name: str | None = None
+    wandb_tags: list[str] = field(default_factory=list)
+    wandb_notes: str | None = None
     early_stopping: bool = False
     early_stopping_patience: int = 3
     early_stopping_threshold: float = 0.0
@@ -144,7 +143,7 @@ class TrainingConfig:
     max_train_samples: int = -1
     max_eval_samples: int = -1
     validate_data: bool = True
-    max_len: Optional[int] = None
+    max_len: int | None = None
 
     # Strict training invariants (boundary architecture; harmless for span).
     # When strict_training is True: processor/model exceptions propagate, a
@@ -162,7 +161,7 @@ class TrainingConfig:
     diagnostics_every_n_steps: int = 0
     profile_first_n_steps: int = 0
     # Dump complete CPU-side preprocessed batches before these global steps.
-    debug_global_steps: List[int] = field(default_factory=list)
+    debug_global_steps: list[int] = field(default_factory=list)
     ddp_consensus_check: bool = True
     ddp_find_unused_parameters: bool = False
     ddp_static_graph: bool = False
@@ -187,7 +186,7 @@ class TrainingConfig:
     lora_alpha: float = 32.0
     lora_dropout: float = 0.0
     lora_use_dora: bool = False
-    lora_target_modules: List[str] = field(default_factory=lambda: ["encoder", "span_rep", "classifier", "count_embed", "count_pred"])
+    lora_target_modules: list[str] = field(default_factory=lambda: ["encoder", "span_rep", "classifier", "count_embed", "count_pred"])
     save_adapter_only: bool = True  # Only applies when use_lora=True
 
     def __post_init__(self):
@@ -262,6 +261,6 @@ class TrainingConfig:
             json.dump(asdict(self), f, indent=2)
 
     @classmethod
-    def load(cls, path: str) -> 'TrainingConfig':
+    def load(cls, path: str) -> TrainingConfig:
         with open(path) as f:
             return cls(**json.load(f))

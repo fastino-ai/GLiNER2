@@ -45,7 +45,7 @@ import subprocess
 import sys
 import time
 import tracemalloc
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 import torch
 
@@ -82,7 +82,7 @@ def sync(device: torch.device):
         torch.cuda.synchronize()
 
 
-def resolve_dtype(name: Optional[str], device: torch.device) -> Tuple[str, torch.dtype]:
+def resolve_dtype(name: str | None, device: torch.device) -> tuple[str, torch.dtype]:
     """Resolve the requested precision, defaulting to fp16 only on CUDA."""
     resolved = name or ("fp16" if device.type == "cuda" else "fp32")
     if device.type != "cuda" and resolved != "fp32":
@@ -139,10 +139,10 @@ def run_single_backend(
     backend: str,
     n_warmup: int,
     n_measure: int,
-    dtype_name: Optional[str],
+    dtype_name: str | None,
     architecture: str,
     encoder_only: bool,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Run benchmark for a single backend. Returns JSON-serializable results."""
     # Keep the legacy environment switch aligned with the explicit API option.
     if backend == "flash":
@@ -212,6 +212,7 @@ def run_single_backend(
             texts = [base_text] * bs
             cond = f"seq{seq_len}_bs{bs}"
             encoder_inputs = None
+            encoder_inputs = None
             if encoder_only:
                 encoder_inputs = tokenizer(
                     texts,
@@ -222,7 +223,9 @@ def run_single_backend(
                     key: value.to(device) for key, value in encoder_inputs.items()
                 }
 
-            def run_iteration():
+            def run_iteration(
+                encoder_inputs=encoder_inputs, texts=texts, bs=bs
+            ):
                 if encoder_only:
                     return model.encoder(**encoder_inputs)
                 return model.batch_extract_entities(
@@ -407,8 +410,8 @@ def _betainc(a, b, x):
 
 
 def compare_results(
-    baseline: Dict[str, Any],
-    candidate: Dict[str, Any],
+    baseline: dict[str, Any],
+    candidate: dict[str, Any],
 ) -> None:
     """Print comparison table with speedups and significance tests."""
     for key in ("model_name", "device", "dtype", "architecture", "mode"):
@@ -508,11 +511,11 @@ def run_subprocess_backend(
     model_name: str,
     n_warmup: int,
     n_measure: int,
-    dtype_name: Optional[str],
+    dtype_name: str | None,
     architecture: str,
     encoder_only: bool,
     output_file: str,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """Run a single backend in a subprocess to ensure clean env."""
     env = os.environ.copy()
     if backend == "flash":

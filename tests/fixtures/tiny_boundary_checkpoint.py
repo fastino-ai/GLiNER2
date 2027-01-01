@@ -9,7 +9,6 @@ import torch
 from .tiny_encoder import build_tiny_encoder_config
 from .tiny_tokenizer import build_tiny_tokenizer
 
-
 TINY_BOUNDARY_HEAD = dict(
     boundary_dim=24,
     pair_dim=24,
@@ -27,8 +26,8 @@ TINY_BOUNDARY_HEAD = dict(
 
 def build_tiny_boundary_model(seed: int = 17):
     """Create a deterministic tiny ``BoundaryExtractor`` on CPU in eval mode."""
-    from gliner2.inference.engine import BoundaryExtractor
     from gliner2 import ExtractorConfig
+    from gliner2.inference.engine import BoundaryExtractor
 
     tokenizer = build_tiny_tokenizer()
     encoder_config = build_tiny_encoder_config(vocab_size=len(tokenizer))

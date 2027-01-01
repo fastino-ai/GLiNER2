@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
-
 import torch
 import torch.nn as nn
 
@@ -39,7 +37,7 @@ class SpanContentPooler(nn.Module):
         self,
         text_states: torch.Tensor,
         text_mask: torch.BoolTensor,
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
         values = self.value_projection(text_states)
         values = values * text_mask.unsqueeze(-1).to(values.dtype)
         values32 = values.float()
@@ -62,7 +60,7 @@ class SpanContentPooler(nn.Module):
     def pool(
         self,
         mean_prefix: torch.Tensor,
-        lse_prefix: Optional[torch.Tensor],
+        lse_prefix: torch.Tensor | None,
         starts: torch.LongTensor,
         ends: torch.LongTensor,
         out_dtype: torch.dtype,

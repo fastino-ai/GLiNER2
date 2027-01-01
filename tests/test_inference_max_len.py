@@ -10,11 +10,9 @@ Run:
 
 import time
 from dataclasses import dataclass
-from typing import Optional
 
 from gliner2 import GLiNER2
 from gliner2.inference.engine import Schema
-
 
 MODEL_ID   = "fastino/gliner2-base-v1"
 SHORT_TEXT = "Apple CEO Tim Cook announced the iPhone 15 launch in Cupertino on September 12."
@@ -40,7 +38,7 @@ def _flatten(raw) -> list:
 class Result:
     label:       str
     input_chars: int
-    max_len:     Optional[int]
+    max_len:     int | None
     entities:    list
     elapsed:     float
 
@@ -77,7 +75,7 @@ def row(key, value):
 def divider():
     print(f"  {'─' * (LINE_WIDTH - 4)}")
 
-def print_result(r: Result, baseline: Optional[Result] = None):
+def print_result(r: Result, baseline: Result | None = None):
     header(r.label)
     row("input chars",  r.input_chars)
     row("max_len",      f"{r.max_len} tokens" if r.max_len else "none")

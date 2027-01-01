@@ -11,7 +11,6 @@ import json
 import warnings
 from pathlib import Path
 
-import pytest
 import torch
 import torch.nn as nn
 from peft import PeftModel
@@ -56,10 +55,16 @@ def _seeded_tiny_model() -> TinyModel:
 
 def test_public_lora_exports_importable() -> None:
     """Every symbol that was in gliner2.__init__ is still importable."""
-    from gliner2 import (
-        LoRAConfig, LoRAAdapterConfig, LoRALayer,
-        load_lora_adapter, save_lora_adapter, unload_lora_adapter,
-        has_lora_adapter, apply_lora_to_model, merge_lora_weights,
+    from gliner2 import (  # noqa: F401
+        LoRAAdapterConfig,
+        LoRAConfig,
+        LoRALayer,
+        apply_lora_to_model,
+        has_lora_adapter,
+        load_lora_adapter,
+        merge_lora_weights,
+        save_lora_adapter,
+        unload_lora_adapter,
         unmerge_lora_weights,
     )
     assert LoRAConfig is not None
@@ -104,6 +109,7 @@ def test_training_config_lora_fields() -> None:
     """TrainingConfig LoRA fields still exist with correct defaults."""
     golden = json.loads((FIXTURE_DIR / "public_surface.json").read_text())
     import dataclasses
+
     from gliner2.training.trainer import TrainingConfig
 
     tc = TrainingConfig.__dataclass_fields__
@@ -127,9 +133,10 @@ def test_training_config_lora_fields() -> None:
 
 def test_save_adapter_directory_shape(tmp_path) -> None:
     """save_lora_adapter emits the legacy directory shape."""
-    from gliner2.training.lora import save_lora_adapter, _resolve_targets
     from peft import LoraConfig, get_peft_model
     from safetensors.torch import load_file
+
+    from gliner2.training.lora import _resolve_targets, save_lora_adapter
 
     model = _seeded_tiny_model()
     cfg = LoraConfig(r=4, lora_alpha=8.0, lora_dropout=0.0,
@@ -175,8 +182,9 @@ def test_legacy_oracle_provenance() -> None:
 def test_legacy_adapter_forward_matches_oracle() -> None:
     """Loading the legacy golden adapter and replaying the oracle input
     produces outputs within tolerance of the legacy forward."""
-    from gliner2.training.lora import load_lora_adapter, _resolve_targets
     from peft.tuners.lora.layer import LoraLayer as _PeftLoraLayer
+
+    from gliner2.training.lora import _resolve_targets, load_lora_adapter
 
     model = _seeded_tiny_model()
     input_batch = torch.load(FIXTURE_DIR / "input_batch.pt", weights_only=True)
@@ -196,22 +204,7 @@ def test_legacy_adapter_forward_matches_oracle() -> None:
             peft_model = mod
             break
     if peft_model is None:
-        # load_lora_adapter wraps the model; check if the layers dict is populated
-        # The peft model is accessible via named_modules from any LoRA layer's parent
-        for name, mod in layers.items():
-            parent_name = ".".join(name.split(".")[:-1])
-            break
-        # Reconstruct: since load_lora_adapter calls get_peft_model, the model
-        # variable itself is now wrapped. We need to find it.
-        # Actually, load_lora_adapter returns layers dict but the model is
-        # mutated in-place by get_peft_model.
-        # Let's just iterate from a layer to find the root PeftModel.
-        if layers:
-            first_layer = next(iter(layers.values()))
-            mod = first_layer
-            # Walk up via named_modules on the first layer... 
-            # Simpler: re-get from the module tree
-            pass
+        assert layers
 
     # Easier approach: use the fact that get_peft_model wraps model in-place
     # and returns the wrapper. But our shim returns layers, not the model.
@@ -230,13 +223,13 @@ def test_legacy_adapter_forward_matches_oracle() -> None:
         clean = name.replace("base_model.model.", "").replace("base_model.", "")
         a_key, b_key = f"{clean}.lora_A", f"{clean}.lora_B"
         if a_key in lora_weights:
-            for ak, mat in mod.lora_A.items():
+            for mat in mod.lora_A.values():
                 if hasattr(mat, "weight"):
                     mat.weight.data.copy_(lora_weights[a_key])
                 else:
                     mat.data.copy_(lora_weights[a_key])
         if b_key in lora_weights:
-            for bk, mat in mod.lora_B.items():
+            for mat in mod.lora_B.values():
                 if hasattr(mat, "weight"):
                     mat.weight.data.copy_(lora_weights[b_key])
                 else:
@@ -250,14 +243,16 @@ def test_legacy_adapter_forward_matches_oracle() -> None:
 
 def test_legacy_adapter_forward_matches_oracle_fp16() -> None:
     """Same as above but in fp16 — validates the PR #4 dtype fix."""
-    from gliner2.training.lora import _resolve_targets
     from peft.tuners.lora.layer import LoraLayer as _PeftLoraLayer
+
+    from gliner2.training.lora import _resolve_targets
 
     model = _seeded_tiny_model().half()
     input_batch = torch.load(FIXTURE_DIR / "input_batch.pt", weights_only=True).half()
     lora_weights = torch.load(FIXTURE_DIR / "lora_weights.pt", weights_only=True)
 
     from peft import LoraConfig, get_peft_model
+
     from gliner2.training.lora import _cast_lora_dtype
     cfg = LoraConfig(r=4, lora_alpha=8.0, lora_dropout=0.0,
                      target_modules=_resolve_targets(model, ["encoder"]),
@@ -271,14 +266,14 @@ def test_legacy_adapter_forward_matches_oracle_fp16() -> None:
         clean = name.replace("base_model.model.", "").replace("base_model.", "")
         a_key, b_key = f"{clean}.lora_A", f"{clean}.lora_B"
         if a_key in lora_weights:
-            for ak, mat in mod.lora_A.items():
+            for mat in mod.lora_A.values():
                 w = lora_weights[a_key].half()
                 if hasattr(mat, "weight"):
                     mat.weight.data.copy_(w)
                 else:
                     mat.data.copy_(w)
         if b_key in lora_weights:
-            for bk, mat in mod.lora_B.items():
+            for mat in mod.lora_B.values():
                 w = lora_weights[b_key].half()
                 if hasattr(mat, "weight"):
                     mat.weight.data.copy_(w)
@@ -299,7 +294,10 @@ def test_legacy_adapter_forward_matches_oracle_fp16() -> None:
 def test_legacy_shim_roundtrip(tmp_path) -> None:
     """apply_lora_to_model -> save_lora_adapter -> load_lora_adapter round-trips."""
     from gliner2.training.lora import (
-        LoRAConfig, apply_lora_to_model, save_lora_adapter, load_lora_adapter,
+        LoRAConfig,
+        apply_lora_to_model,
+        load_lora_adapter,
+        save_lora_adapter,
     )
 
     model = _seeded_tiny_model()
@@ -321,8 +319,9 @@ def test_legacy_shim_roundtrip(tmp_path) -> None:
 
 def test_native_peft_adapter_loadable_via_legacy_shim(tmp_path) -> None:
     """A native-PEFT directory can be loaded via load_lora_adapter."""
-    from gliner2.training.lora import load_lora_adapter, _resolve_targets
     from peft import LoraConfig, get_peft_model
+
+    from gliner2.training.lora import _resolve_targets, load_lora_adapter
 
     model = _seeded_tiny_model()
     cfg = LoraConfig(r=4, lora_alpha=8.0, lora_dropout=0.0,
@@ -355,10 +354,16 @@ def test_legacy_imports_are_silent() -> None:
     """Importing legacy symbols must not emit any warning."""
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        from gliner2 import (  # noqa: F811
-            LoRAConfig, LoRAAdapterConfig, LoRALayer,
-            load_lora_adapter, save_lora_adapter, unload_lora_adapter,
-            has_lora_adapter, apply_lora_to_model, merge_lora_weights,
+        from gliner2 import (  # noqa: F401, F811
+            LoRAAdapterConfig,
+            LoRAConfig,
+            LoRALayer,
+            apply_lora_to_model,
+            has_lora_adapter,
+            load_lora_adapter,
+            merge_lora_weights,
+            save_lora_adapter,
+            unload_lora_adapter,
             unmerge_lora_weights,
         )
     pending = [x for x in w if issubclass(x.category, PendingDeprecationWarning)]
@@ -367,7 +372,7 @@ def test_legacy_imports_are_silent() -> None:
 
 def test_legacy_dataclass_construction_warns() -> None:
     """Constructing LoRAConfig / LoRAAdapterConfig emits PendingDeprecationWarning."""
-    from gliner2.training.lora import LoRAConfig, LoRAAdapterConfig
+    from gliner2.training.lora import LoRAAdapterConfig, LoRAConfig
 
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
@@ -384,6 +389,7 @@ def test_legacy_dataclass_construction_warns() -> None:
 def test_legacy_function_shims_warn() -> None:
     """Each legacy function shim emits PendingDeprecationWarning on call."""
     from peft import LoraConfig, get_peft_model
+
     from gliner2.training import lora as lora_mod
     from gliner2.training.lora import _resolve_targets
 

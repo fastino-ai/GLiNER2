@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -20,7 +19,6 @@ import torch.nn.functional as F
 from gliner2.models.boundary.constants import MASK_LOGIT
 from gliner2.models.boundary.indexing import gather_states
 from gliner2.models.boundary.rotary import RotaryBoundaryEmbedding
-
 
 # =============================================================================
 # Settings and outputs
@@ -52,27 +50,27 @@ class ProposalStats:
     conditional_pair_score_elements: int
     max_materialized_pair_elements: int
     retained_candidate_count: torch.Tensor
-    gold_hit_without_injection: Optional[torch.Tensor] = None
-    gold_total: Optional[torch.Tensor] = None
-    start_hit: Optional[torch.Tensor] = None
-    end_hit: Optional[torch.Tensor] = None
-    boundary_total: Optional[torch.Tensor] = None
-    unique_candidates: Optional[torch.Tensor] = None
+    gold_hit_without_injection: torch.Tensor | None = None
+    gold_total: torch.Tensor | None = None
+    start_hit: torch.Tensor | None = None
+    end_hit: torch.Tensor | None = None
+    boundary_total: torch.Tensor | None = None
+    unique_candidates: torch.Tensor | None = None
 
 
 @dataclass
 class BoundaryProposals:
     indices: torch.LongTensor          # [B, Q, C, 2] half-open [start, end)
-    logits: Optional[torch.Tensor]      # [B, Q, C] full prior: compat + start/end marginals
+    logits: torch.Tensor | None      # [B, Q, C] full prior: compat + start/end marginals
     valid_mask: torch.BoolTensor       # [B, Q, C]
-    gold_mask: Optional[torch.BoolTensor] = None  # [B, Q, C]
-    stats: Optional[ProposalStats] = None
+    gold_mask: torch.BoolTensor | None = None  # [B, Q, C]
+    stats: ProposalStats | None = None
     # Marginal-free endpoint compatibility for the candidate (compat only, no
     # start/end marginals). The reranker uses this as its prior and adds the
     # marginals exactly once, so they are not double-counted (Finding 7).
-    compat_logits: Optional[torch.Tensor] = None  # [B, Q, C]
-    score_start_states: Optional[torch.Tensor] = None  # [B,Q,C,p]
-    score_end_states: Optional[torch.Tensor] = None  # [B,Q,C,p]
+    compat_logits: torch.Tensor | None = None  # [B, Q, C]
+    score_start_states: torch.Tensor | None = None  # [B,Q,C,p]
+    score_end_states: torch.Tensor | None = None  # [B,Q,C,p]
 
 
 # =============================================================================
@@ -83,7 +81,7 @@ def select_top_boundaries(
     logits: torch.Tensor,
     valid_mask: torch.BoolTensor,
     k: int,
-) -> Tuple[torch.Tensor, torch.LongTensor, torch.BoolTensor]:
+) -> tuple[torch.Tensor, torch.LongTensor, torch.BoolTensor]:
     """Select the top-``k`` boundaries by logit (stable, index tie-break).
 
     Args:
@@ -128,7 +126,7 @@ def merge_running_topk(
     block_scores: torch.Tensor,
     block_indices: torch.LongTensor,
     k: int,
-) -> Tuple[torch.Tensor, torch.LongTensor]:
+) -> tuple[torch.Tensor, torch.LongTensor]:
     """Merge running top-k with stable score order.
 
     Exact-score ties retain concatenation order rather than the pre-PR-10
@@ -156,7 +154,7 @@ def _score_ends_blockwise(
     block_size: int,
     top_k: int,
     scale: float,
-) -> Tuple[torch.Tensor, torch.LongTensor, int, int]:
+) -> tuple[torch.Tensor, torch.LongTensor, int, int]:
     """Stream over end blocks, keeping running top-``top_k`` ends per start.
 
     Returns ``(top_scores, top_end_idx, conditional_elems, max_block_elems)``
@@ -212,7 +210,7 @@ def _score_starts_blockwise(
     block_size: int,
     top_k: int,
     scale: float,
-) -> Tuple[torch.Tensor, torch.LongTensor, int, int]:
+) -> tuple[torch.Tensor, torch.LongTensor, int, int]:
     """Bidirectional counterpart: top starts strictly before each selected end."""
     b, q, k, d = eq.shape
     n = start_proj_all.shape[1]
@@ -276,7 +274,7 @@ def deduplicate_boundary_pairs(
     ends: torch.Tensor,
     scores: torch.Tensor,
     valid: torch.BoolTensor,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Collapse duplicate ``(start, end)`` pairs keeping the highest score.
 
     Test/reference helper only; production uses :func:`assemble_candidates`,
@@ -329,11 +327,11 @@ def assemble_candidates(
     *,
     capacity: int,
     n_boundaries: int,
-    gold_pairs: Optional[torch.LongTensor] = None,
-    gold_mask: Optional[torch.BoolTensor] = None,
+    gold_pairs: torch.LongTensor | None = None,
+    gold_mask: torch.BoolTensor | None = None,
     gold_injection_prob: float = 1.0,
-    generator: Optional[torch.Generator] = None,
-) -> Tuple[
+    generator: torch.Generator | None = None,
+) -> tuple[
     torch.LongTensor,
     torch.BoolTensor,
     torch.BoolTensor,
@@ -507,14 +505,14 @@ class SparseBoundaryProposer(nn.Module):
         start_logits: torch.Tensor,       # [B, Q, L+1]
         end_logits: torch.Tensor,         # [B, Q, L+1]
         *,
-        gold_pairs: Optional[torch.LongTensor] = None,   # [B, Q, G, 2]
-        gold_mask: Optional[torch.BoolTensor] = None,     # [B, Q, G]
+        gold_pairs: torch.LongTensor | None = None,   # [B, Q, G, 2]
+        gold_mask: torch.BoolTensor | None = None,     # [B, Q, G]
         return_stats: bool = False,
         return_proposal_logits: bool = True,
         gold_injection_prob: float = 1.0,
-        generator: Optional[torch.Generator] = None,
-        scorer_start_states: Optional[torch.Tensor] = None,  # [B,L+1,p]
-        scorer_end_states: Optional[torch.Tensor] = None,  # [B,L+1,p]
+        generator: torch.Generator | None = None,
+        scorer_start_states: torch.Tensor | None = None,  # [B,L+1,p]
+        scorer_end_states: torch.Tensor | None = None,  # [B,L+1,p]
     ) -> BoundaryProposals:
         s = self.settings
         b, n, d = boundary_states.shape

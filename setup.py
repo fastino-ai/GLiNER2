@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
+
 from setuptools import Extension, setup
 from setuptools.command.build_ext import build_ext
 

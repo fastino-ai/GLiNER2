@@ -15,14 +15,15 @@ import warnings
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Tuple, Union
 
 import torch
 import torch.nn as nn
 from safetensors.torch import load_file, save_file
 
 try:
-    from peft import LoraConfig as PeftLoraConfig, get_peft_model, PeftModel
+    from peft import LoraConfig as PeftLoraConfig
+    from peft import PeftModel, get_peft_model
     from peft.tuners.lora.layer import LoraLayer as _PeftLoraLayer
 except ModuleNotFoundError as exc:
     if exc.name != "peft":
@@ -279,9 +280,9 @@ def save_lora_adapter(model: nn.Module, save_path: Union[str, Path]) -> None:
             if not isinstance(mod, _PeftLoraLayer):
                 continue
             clean_name = name.replace("base_model.model.", "").replace("base_model.", "")
-            for adapter_key, mat in mod.lora_A.items():
+            for mat in mod.lora_A.values():
                 legacy_state[f"{clean_name}.lora_A"] = mat.weight.data if hasattr(mat, "weight") else mat.data
-            for adapter_key, mat in mod.lora_B.items():
+            for mat in mod.lora_B.values():
                 legacy_state[f"{clean_name}.lora_B"] = mat.weight.data if hasattr(mat, "weight") else mat.data
 
         save_file(legacy_state, str(save_path / "adapter_weights.safetensors"))
@@ -330,12 +331,12 @@ def load_lora_adapter(
                 base = mod.get_base_layer()
                 dtype = next(base.parameters()).dtype if base is not None else torch.float32
                 device = next(base.parameters()).device if base is not None else torch.device("cpu")
-                for adapter_name, mat in mod.lora_A.items():
+                for mat in mod.lora_A.values():
                     if hasattr(mat, "weight"):
                         mat.weight.data.copy_(weights[a_key].to(device=device, dtype=dtype))
                     else:
                         mat.data.copy_(weights[a_key].to(device=device, dtype=dtype))
-                for adapter_name, mat in mod.lora_B.items():
+                for mat in mod.lora_B.values():
                     if hasattr(mat, "weight"):
                         mat.weight.data.copy_(weights[b_key].to(device=device, dtype=dtype))
                     else:
@@ -380,7 +381,7 @@ def has_lora_adapter(model: nn.Module) -> bool:
     return isinstance(model, PeftModel) or any(isinstance(m, _PeftLoraLayer) for m in model.modules())
 
 
-def get_adapter_config(model: nn.Module) -> Optional[LoRAAdapterConfig]:
+def get_adapter_config(model: nn.Module) -> LoRAAdapterConfig | None:
     _deprecation("get_adapter_config", "model.peft_config")
     if not isinstance(model, PeftModel):
         return None

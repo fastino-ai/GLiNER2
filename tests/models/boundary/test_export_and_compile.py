@@ -18,15 +18,15 @@ def _settings(export_mode, **overrides):
     return ProposalSettings(**base)
 
 
-def _inputs(b=2, l=9, d=8, q=3, seed=0):
+def _inputs(b=2, seq_len=9, d=8, q=3, seed=0):
     torch.manual_seed(seed)
     return (
-        torch.randn(b, l + 1, d),
-        torch.ones(b, l + 1, dtype=torch.bool),
+        torch.randn(b, seq_len + 1, d),
+        torch.ones(b, seq_len + 1, dtype=torch.bool),
         torch.randn(b, q, d),
         torch.ones(b, q, dtype=torch.bool),
-        torch.randn(b, q, l + 1),
-        torch.randn(b, q, l + 1),
+        torch.randn(b, q, seq_len + 1),
+        torch.randn(b, q, seq_len + 1),
     )
 
 
@@ -69,8 +69,8 @@ def test_boundary_proposer_torch_compile_two_lengths():
 
     try:
         with torch.no_grad():
-            out_short = compiled(*_inputs(l=6, seed=1))
-            out_long = compiled(*_inputs(l=14, seed=2))
+            out_short = compiled(*_inputs(seq_len=6, seed=1))
+            out_long = compiled(*_inputs(seq_len=14, seed=2))
     except Exception as exc:  # pragma: no cover - backend/platform dependent
         pytest.skip(f"torch.compile backend failed on this platform: {exc}")
 

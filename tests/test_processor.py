@@ -20,14 +20,12 @@ import torch
 
 from gliner2.processor import (
     CharLevelSplitter,
-    PreprocessedBatch,
-    SchemaTransformer,
     SamplingConfig,
+    SchemaTransformer,
     WhitespaceTokenSplitter,
     resolve_word_splitter,
 )
 from tests.fixtures.tiny_tokenizer import build_tiny_tokenizer
-
 
 # ---------------------------------------------------------------------------
 # Fixtures

@@ -10,8 +10,9 @@ half-open ``[start, end)`` token offsets throughout.
 
 from __future__ import annotations
 
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Hashable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any
 
 from gliner2.joint_ie.candidates import (
     CandidateSource,
@@ -34,10 +35,10 @@ class MentionScore:
     logit: float
     probability: float
     threshold: float = 0.5
-    candidate_threshold: Optional[float] = None
+    candidate_threshold: float | None = None
 
     @property
-    def key(self) -> Tuple[str, int, int]:
+    def key(self) -> tuple[str, int, int]:
         return (self.entity_type, self.start, self.end)
 
 
@@ -62,7 +63,7 @@ class ScoredRelationEdge:
     logit: float
     probability: float
     threshold: float = 0.5
-    candidate_threshold: Optional[float] = None
+    candidate_threshold: float | None = None
 
 
 @dataclass
@@ -70,14 +71,14 @@ class CandidateScoreSet:
     """Sparse, architecture-neutral candidate scores for one text."""
 
     text: str
-    mentions: Tuple[MentionScore, ...]
-    relation_roles: Tuple[RelationRoleScore, ...] = ()
-    edges: Tuple[ScoredRelationEdge, ...] = ()
+    mentions: tuple[MentionScore, ...]
+    relation_roles: tuple[RelationRoleScore, ...] = ()
+    edges: tuple[ScoredRelationEdge, ...] = ()
     classifications: Mapping[str, Any] = field(default_factory=dict)
     metadata: Mapping[str, Any] = field(default_factory=dict)
-    text_tokens: Tuple[str, ...] = ()
-    start_mappings: Tuple[int, ...] = ()
-    end_mappings: Tuple[int, ...] = ()
+    text_tokens: tuple[str, ...] = ()
+    start_mappings: tuple[int, ...] = ()
+    end_mappings: tuple[int, ...] = ()
 
 
 def score_lattice_to_candidate_score_set(lattice: Any) -> CandidateScoreSet:
@@ -91,7 +92,7 @@ def score_lattice_to_candidate_score_set(lattice: Any) -> CandidateScoreSet:
     span_ends = lattice.span_ends
     valid = lattice.valid_span_mask
 
-    mentions: List[MentionScore] = []
+    mentions: list[MentionScore] = []
     query_id = 0
     for task in lattice.tasks:
         if task.task_type != "entities" or not task.count_hypotheses:
@@ -139,18 +140,16 @@ def boundary_candidates_to_candidate_score_set(
     *,
     sample_index: int = 0,
     token_offset: int = 0,
-    text_length: Optional[int] = None,
+    text_length: int | None = None,
     pair_temperature: float = 1.0,
-    entity_thresholds: Optional[Mapping[str, Optional[float]]] = None,
-    entity_candidate_thresholds: Optional[
-        Mapping[str, Optional[float]]
-    ] = None,
+    entity_thresholds: Mapping[str, float | None] | None = None,
+    entity_candidate_thresholds: Mapping[str, float | None] | None = None,
     extra_mentions: Sequence[MentionScore] = (),
     edges: Sequence[ScoredRelationEdge] = (),
     text_tokens: Sequence[str] = (),
     start_mappings: Sequence[int] = (),
     end_mappings: Sequence[int] = (),
-    metadata: Optional[Mapping[str, Any]] = None,
+    metadata: Mapping[str, Any] | None = None,
 ) -> CandidateScoreSet:
     """Convert one boundary candidate batch row into sparse joint scores."""
     if pair_temperature <= 0:
@@ -159,7 +158,7 @@ def boundary_candidates_to_candidate_score_set(
         text_length = len(start_mappings)
     thresholds = dict(entity_thresholds or {})
     candidate_thresholds = dict(entity_candidate_thresholds or {})
-    best: dict[Tuple[str, int, int], MentionScore] = {
+    best: dict[tuple[str, int, int], MentionScore] = {
         mention.key: mention for mention in extra_mentions
     }
 
@@ -230,16 +229,16 @@ def boundary_candidates_to_candidate_score_set(
 
 def candidate_score_set_to_problem(
     score_set: CandidateScoreSet,
-    edges: Optional[Sequence[ScoredRelationEdge]] = None,
+    edges: Sequence[ScoredRelationEdge] | None = None,
     *,
     mention_threshold: float = 0.5,
     constraints: Sequence[Any] = (),
     decision_threshold: float = 0.5,
-    max_mentions_per_type: Optional[int] = None,
-    max_mentions_by_type: Optional[Mapping[str, int]] = None,
+    max_mentions_per_type: int | None = None,
+    max_mentions_by_type: Mapping[str, int] | None = None,
     rescue_relation_endpoints: bool = False,
     edge_candidate_threshold: float = 0.0,
-    max_edges_per_type: Optional[int] = None,
+    max_edges_per_type: int | None = None,
     entity_weight: float = 1.0,
     relation_weight: float = 1.0,
 ) -> JointProblem:
@@ -249,7 +248,7 @@ def candidate_score_set_to_problem(
     the existing greedy/beam optimizers and constraints work unchanged.
     """
     raw_edges = tuple(score_set.edges if edges is None else edges)
-    edge_by_key: dict[Tuple[Any, ...], ScoredRelationEdge] = {}
+    edge_by_key: dict[tuple[Any, ...], ScoredRelationEdge] = {}
     for edge in raw_edges:
         threshold = (
             edge_candidate_threshold
@@ -263,7 +262,7 @@ def candidate_score_set_to_problem(
         if previous is None or edge.logit > previous.logit:
             edge_by_key[key] = edge
     edge_counts: dict[str, int] = {}
-    retained_edges: List[ScoredRelationEdge] = []
+    retained_edges: list[ScoredRelationEdge] = []
     for edge in sorted(
         edge_by_key.values(),
         key=lambda item: (
@@ -285,7 +284,7 @@ def candidate_score_set_to_problem(
         for edge in relation_edges
         for endpoint in (edge.head, edge.tail)
     } if rescue_relation_endpoints else set()
-    selected_mentions: List[MentionScore] = []
+    selected_mentions: list[MentionScore] = []
     per_type: dict[str, int] = {}
     type_limits = dict(max_mentions_by_type or {})
     for m in sorted(
@@ -311,7 +310,7 @@ def candidate_score_set_to_problem(
         selected_mentions.append(m)
         per_type[m.entity_type] = per_type.get(m.entity_type, 0) + 1
 
-    nodes: List[NodeCandidate] = []
+    nodes: list[NodeCandidate] = []
     keep_ids = set()
     for m in selected_mentions:
         candidate_threshold = (
@@ -341,7 +340,7 @@ def candidate_score_set_to_problem(
         nodes.append(node)
         keep_ids.add(m.key)
 
-    edge_cands: List[EdgeCandidate] = []
+    edge_cands: list[EdgeCandidate] = []
     for edge_slot, e in enumerate(relation_edges):
         if e.head not in keep_ids or e.tail not in keep_ids:
             continue

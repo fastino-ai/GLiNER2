@@ -5,15 +5,14 @@ from __future__ import annotations
 import pytest
 
 from gliner2.auto import (
-    AutoExtractor,
-    UnknownArchitectureError,
     ArchitectureMismatchError,
     ArchitectureRegistrationError,
+    AutoExtractor,
+    UnknownArchitectureError,
 )
 from gliner2.configuration import ExtractorConfig
 from tests.fixtures.tiny_boundary_checkpoint import save_tiny_boundary_checkpoint
 from tests.fixtures.tiny_span_checkpoint import save_tiny_span_checkpoint
-
 
 # ---------------------------------------------------------------------------
 # Registration

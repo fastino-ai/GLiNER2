@@ -19,27 +19,27 @@ from __future__ import annotations
 
 import logging
 from collections import OrderedDict
-from typing import Any, Dict, List, Optional, Union, Tuple, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import torch
 
-logger = logging.getLogger(__name__)
-
 from gliner2._native import FAST_CORE
+from gliner2.inference.candidate_decoder import finalize_spans
+from gliner2.inference.chunking import merge_chunk_results, split_text_into_chunks
+from gliner2.inference.overlap import normalize_overlap_policy
 from gliner2.inference.schema import (  # noqa: F401 - compatibility exports
     AttributeGroup,
     RegexValidator,
-    StructureBuilder,
     Schema,
+    StructureBuilder,
 )
-from gliner2.processor import PreprocessedBatch
-from gliner2.inference.chunking import merge_chunk_results, split_text_into_chunks
 from gliner2.processing.word_splitter import word_splitter_from
-from gliner2.inference.overlap import normalize_overlap_policy
-from gliner2.inference.candidate_decoder import finalize_spans
+from gliner2.processor import PreprocessedBatch
 
 if TYPE_CHECKING:
     from gliner2.api_client import GLiNER2API
+
+logger = logging.getLogger(__name__)
 
 
 def _is_score(value: object) -> bool:
@@ -72,11 +72,11 @@ def _format_classification(value: object, include_confidence: bool) -> object:
 
 
 def format_results(
-    results: Dict,
+    results: dict,
     include_confidence: bool = False,
-    requested_relations: Optional[List[str]] = None,
-    classification_tasks: Optional[List[str]] = None,
-) -> Dict[str, Any]:
+    requested_relations: list[str] | None = None,
+    classification_tasks: list[str] | None = None,
+) -> dict[str, Any]:
     """Format extraction results into the public AutoExtractor payload."""
     formatted = {}
     relations = {}
@@ -110,9 +110,9 @@ def format_results(
                     formatted[key] = [format_struct(v, include_confidence) for v in value]
             elif isinstance(value[0], tuple):
                 if include_confidence:
-                    formatted[key] = [{"label": l, "confidence": c} for l, c in value]
+                    formatted[key] = [{"label": lbl, "confidence": c} for lbl, c in value]
                 else:
-                    formatted[key] = [l for l, _ in value]
+                    formatted[key] = [lbl for lbl, _ in value]
             else:
                 formatted[key] = value
         elif isinstance(value, tuple):
@@ -133,7 +133,7 @@ def format_results(
     return formatted
 
 
-def format_entity_dict(entities: Dict, include_confidence: bool) -> Dict:
+def format_entity_dict(entities: dict, include_confidence: bool) -> dict:
     """Deduplicate and optionally keep confidence on an entity-type map."""
     formatted = {}
     for name, spans in entities.items():
@@ -172,7 +172,7 @@ def format_entity_dict(entities: Dict, include_confidence: bool) -> Dict:
     return formatted
 
 
-def format_struct(struct: Dict, include_confidence: bool) -> Dict:
+def format_struct(struct: dict, include_confidence: bool) -> dict:
     """Deduplicate and optionally keep confidence on a structure instance."""
     formatted = {}
     for field, value in struct.items():
@@ -234,7 +234,7 @@ class ExtractorRuntimeMixin:
         api_base_url: str = None,
         timeout: float = 30.0,
         max_retries: int = 3,
-    ) -> "GLiNER2API":
+    ) -> GLiNER2API:
         """Load from API instead of local model."""
         from gliner2.api_client import GLiNER2API
 
@@ -253,18 +253,18 @@ class ExtractorRuntimeMixin:
     @torch.inference_mode()
     def batch_extract(
         self,
-        texts: List[str],
-        schemas: Union[Schema, List[Schema], Dict, List[Dict]],
+        texts: list[str],
+        schemas: Schema | list[Schema] | dict | list[dict],
         batch_size: int = 8,
         threshold: float = 0.5,
         num_workers: int = 0,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        max_len: Optional[int] = None,
-        overlap_policy: Optional[str] = None,
-        hidden_states: Optional[List[torch.Tensor]] = None,
-    ) -> List[Dict[str, Any]]:
+        max_len: int | None = None,
+        overlap_policy: str | None = None,
+        hidden_states: list[torch.Tensor] | None = None,
+    ) -> list[dict[str, Any]]:
         """Extract from multiple texts with parallel preprocessing.
 
         Args:
@@ -312,7 +312,7 @@ class ExtractorRuntimeMixin:
             for metadata in metadata_list:
                 metadata["_overlap_policy"] = overlap_policy
 
-        dataset = list(zip(texts, schema_dicts))
+        dataset = list(zip(texts, schema_dicts, strict=True))
 
         if hidden_states is not None:
             batches = [
@@ -393,11 +393,11 @@ class ExtractorRuntimeMixin:
         return all_results
 
     def _build_schema_dicts_and_metadata(
-        self, schema_list: List[Any]
-    ) -> Tuple[List[Dict], List[Dict]]:
+        self, schema_list: list[Any]
+    ) -> tuple[list[dict], list[dict]]:
         """Normalize schemas into ``(schema_dicts, metadata_list)``."""
-        schema_dicts: List[Dict] = []
-        metadata_list: List[Dict] = []
+        schema_dicts: list[dict] = []
+        metadata_list: list[dict] = []
 
         for schema in schema_list:
             if hasattr(schema, "build"):
@@ -448,7 +448,7 @@ class ExtractorRuntimeMixin:
 
         return schema_dicts, metadata_list
 
-    def _resolved_overlap_policy(self, overlap_policy: Optional[str] = None) -> Optional[str]:
+    def _resolved_overlap_policy(self, overlap_policy: str | None = None) -> str | None:
         """Resolve an explicit policy while preserving architecture defaults."""
         if overlap_policy is not None:
             return normalize_overlap_policy(overlap_policy)
@@ -461,18 +461,18 @@ class ExtractorRuntimeMixin:
         default = getattr(settings, "overlap_policy", "disallow")
         return normalize_overlap_policy(None, default=default)
 
-    def _metadata_overlap_policy(self, metadata: Dict[str, Any]) -> Optional[str]:
+    def _metadata_overlap_policy(self, metadata: dict[str, Any]) -> str | None:
         return self._resolved_overlap_policy(metadata.get("_overlap_policy"))
 
     def _extract_from_batch(
         self,
         batch: PreprocessedBatch,
         threshold: float,
-        metadata_list: List[Dict],
+        metadata_list: list[dict],
         include_confidence: bool,
         include_spans: bool,
-        hidden_states: Optional[List[torch.Tensor]] = None,
-    ) -> List[Dict[str, Any]]:
+        hidden_states: list[torch.Tensor] | None = None,
+    ) -> list[dict[str, Any]]:
         """Extract from preprocessed batch (span architecture path)."""
         all_token_embs, all_schema_embs = self.processor.extract_embeddings_from_batch(
             self.encode_tokens(batch, hidden_states),
@@ -535,28 +535,28 @@ class ExtractorRuntimeMixin:
     def _extract_from_batch_sync_collapsed(
         self,
         batch: PreprocessedBatch,
-        all_schema_embs: List[List[List[torch.Tensor]]],
-        all_raw_logits: List[List[Optional[torch.Tensor]]],
-        all_pred_counts: List[List[int]],
+        all_schema_embs: list[list[list[torch.Tensor]]],
+        all_raw_logits: list[list[torch.Tensor | None]],
+        all_pred_counts: list[list[int]],
         threshold: float,
-        metadata_list: List[Dict],
+        metadata_list: list[dict],
         include_confidence: bool,
         include_spans: bool,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Decode direct-span outputs with one grouped device transfer."""
-        records: List[Dict[str, Any]] = []
-        value_tensors: List[torch.Tensor] = []
+        records: list[dict[str, Any]] = []
+        value_tensors: list[torch.Tensor] = []
         value_offset = 0
 
         # GPU-side sparse span thresholding: accumulate boolean hit masks and
         # scores across all standard span tasks so a single nonzero() + D2H copy
         # transfers only the surviving hits instead of the full [B, F, L, W] grid.
-        sparse_masks: List[torch.Tensor] = []
-        sparse_scores: List[torch.Tensor] = []
-        sparse_bounds: List[Tuple[int, int, int, int, int, int]] = []  # (rec_idx, start_off, end_off, C, F, L, W) -> stored cleanly
+        sparse_masks: list[torch.Tensor] = []
+        sparse_scores: list[torch.Tensor] = []
+        sparse_bounds: list[tuple[int, int, int, int, int, int]] = []  # (rec_idx, start_off, end_off, C, F, L, W) -> stored cleanly
         sparse_offset = 0
 
-        def pack_tensor(record: Dict[str, Any], key: str, value: torch.Tensor) -> None:
+        def pack_tensor(record: dict[str, Any], key: str, value: torch.Tensor) -> None:
             nonlocal value_offset
             element_count = value.numel()
             record[key] = (value_offset, element_count, value.shape)
@@ -566,9 +566,9 @@ class ExtractorRuntimeMixin:
         def resolve_field_thresholds(
             schema_name: str,
             task_type: str,
-            field_names: List[str],
-            metadata: Dict[str, Any],
-        ) -> List[float]:
+            field_names: list[str],
+            metadata: dict[str, Any],
+        ) -> list[float]:
             if schema_name == "entities":
                 ent_meta = metadata.get("entity_metadata", {})
                 return [
@@ -593,7 +593,7 @@ class ExtractorRuntimeMixin:
 
         for sample_index in range(len(batch)):
             schema = batch.original_schemas[sample_index]
-            cls_fields: Dict[str, Any] = {}
+            cls_fields: dict[str, Any] = {}
             for struct in schema.get("json_structures", []):
                 for parent, fields in struct.items():
                     for field_name, field_value in fields.items():
@@ -605,7 +605,7 @@ class ExtractorRuntimeMixin:
             for task_index, (schema_tokens, task_type) in enumerate(
                 zip(
                     batch.schema_tokens_list[sample_index],
-                    batch.task_types[sample_index],
+                    batch.task_types[sample_index], strict=True,
                 )
             ):
                 if (
@@ -725,7 +725,7 @@ class ExtractorRuntimeMixin:
                 records.append(record)
 
         # Single D2H transfer for sparse span hits across the whole batch
-        sparse_hits_by_record: Dict[int, Dict[Tuple[int, int], List[Tuple[int, int, float]]]] = {}
+        sparse_hits_by_record: dict[int, dict[tuple[int, int], list[tuple[int, int, float]]]] = {}
         if sparse_masks:
             all_mask = torch.cat(sparse_masks)
             all_scores = torch.cat(sparse_scores)
@@ -737,7 +737,7 @@ class ExtractorRuntimeMixin:
                 # Linear two-pointer scan since hit_idx_list is strictly sorted
                 b_ptr = 0
                 n_bounds = len(sparse_bounds)
-                for flat_pos, conf in zip(hit_idx_list, hit_val_list):
+                for flat_pos, conf in zip(hit_idx_list, hit_val_list, strict=True):
                     while b_ptr < n_bounds and flat_pos >= sparse_bounds[b_ptr][2]:
                         b_ptr += 1
                     rec_idx, start_off, _ = sparse_bounds[b_ptr]
@@ -760,11 +760,11 @@ class ExtractorRuntimeMixin:
         )
         value_tensors.clear()
 
-        def unpack_tensor(reference: Tuple[int, int, torch.Size]) -> torch.Tensor:
+        def unpack_tensor(reference: tuple[int, int, torch.Size]) -> torch.Tensor:
             offset, element_count, shape = reference
             return packed_values[offset : offset + element_count].reshape(shape)
 
-        results: List[Dict[str, Any]] = [{} for _ in range(len(batch))]
+        results: list[dict[str, Any]] = [{} for _ in range(len(batch))]
         for rec_idx, record in enumerate(records):
             sample_index = record["sample_index"]
             schema_name = record["schema_name"]
@@ -840,17 +840,17 @@ class ExtractorRuntimeMixin:
 
     def _decode_sparse_span_hits(
         self,
-        results: Dict[str, Any],
+        results: dict[str, Any],
         schema_name: str,
         task_type: str,
-        field_names: List[str],
-        hits_by_inst_field: Dict[Tuple[int, int], List[Tuple[int, int, float]]],
+        field_names: list[str],
+        hits_by_inst_field: dict[tuple[int, int], list[tuple[int, int, float]]],
         predicted_count: int,
         text_len: int,
         text: str,
-        start_map: List[int],
-        end_map: List[int],
-        metadata: Dict[str, Any],
+        start_map: list[int],
+        end_map: list[int],
+        metadata: dict[str, Any],
         include_confidence: bool,
         include_spans: bool,
     ) -> None:
@@ -858,9 +858,9 @@ class ExtractorRuntimeMixin:
         overlap_policy = self._metadata_overlap_policy(metadata)
 
         def hits_to_spans(
-            raw_hits: List[Tuple[int, int, float]]
-        ) -> List[Tuple[str, float, int, int]]:
-            spans: List[Tuple[str, float, int, int]] = []
+            raw_hits: list[tuple[int, int, float]]
+        ) -> list[tuple[str, float, int, int]]:
+            spans: list[tuple[str, float, int, int]] = []
             for start, width, conf in raw_hits:
                 end = start + width + 1
                 if 0 <= start < text_len and end <= text_len:
@@ -1041,9 +1041,9 @@ class ExtractorRuntimeMixin:
     def _compute_direct_span_logits_batched(
         self,
         batch: PreprocessedBatch,
-        all_token_embs: List[torch.Tensor],
-        all_schema_embs: List[List[List[torch.Tensor]]],
-    ) -> Tuple[List[List[Optional[torch.Tensor]]], List[List[int]]]:
+        all_token_embs: list[torch.Tensor],
+        all_schema_embs: list[list[list[torch.Tensor]]],
+    ) -> tuple[list[list[torch.Tensor | None]], list[list[int]]]:
         """Compute direct logits for every non-classification schema in a batch.
 
         Query vectors from all span tasks belonging to the same sample are
@@ -1052,10 +1052,10 @@ class ExtractorRuntimeMixin:
         layout expected by the decoders.
         """
         batch_size = len(batch)
-        raw_logits: List[List[Optional[torch.Tensor]]] = [
+        raw_logits: list[list[torch.Tensor | None]] = [
             [None] * len(batch.task_types[i]) for i in range(batch_size)
         ]
-        pred_counts: List[List[int]] = [
+        pred_counts: list[list[int]] = [
             [0] * len(batch.task_types[i]) for i in range(batch_size)
         ]
 
@@ -1098,8 +1098,8 @@ class ExtractorRuntimeMixin:
         # Build count-aware structural queries and concatenate them by sample.
         # Group by field count M to run count_embed in batched GPU calls instead
         # of one sequential call per (sample, task).
-        query_chunks: List[List[torch.Tensor]] = [[] for _ in range(batch_size)]
-        query_slices: Dict[Tuple[int, int], Tuple[int, int, int, int]] = {}
+        query_chunks: list[list[torch.Tensor]] = [[] for _ in range(batch_size)]
+        query_slices: dict[tuple[int, int], tuple[int, int, int, int]] = {}
         query_offsets = [0] * batch_size
 
         active_items = []
@@ -1116,17 +1116,17 @@ class ExtractorRuntimeMixin:
                 continue
             active_items.append((sample_idx, task_idx, field_embs, pred_count))
 
-        struct_projs: List[Optional[torch.Tensor]] = [None] * len(active_items)
+        struct_projs: list[torch.Tensor | None] = [None] * len(active_items)
         count_embed_orig = (
             getattr(self.count_embed, "_orig_mod", self.count_embed) if active_items else None
         )
         can_batch_count_embed = hasattr(count_embed_orig, "forward_batched")
         if can_batch_count_embed and len(active_items) > 1:
-            groups_by_m: Dict[int, List[int]] = {}
+            groups_by_m: dict[int, list[int]] = {}
             for item_idx, (_, _, field_embs, _) in enumerate(active_items):
                 groups_by_m.setdefault(field_embs.shape[0], []).append(item_idx)
 
-            for m_size, item_indices in groups_by_m.items():
+            for item_indices in groups_by_m.values():
                 if len(item_indices) == 1:
                     idx0 = item_indices[0]
                     _, _, field_embs, eff_c = active_items[idx0]
@@ -1142,7 +1142,7 @@ class ExtractorRuntimeMixin:
             for item_idx, (_, _, field_embs, eff_c) in enumerate(active_items):
                 struct_projs[item_idx] = self.count_embed(field_embs, eff_c)
 
-        for (sample_idx, task_idx, _, _), struct_proj in zip(active_items, struct_projs):
+        for (sample_idx, task_idx, _, _), struct_proj in zip(active_items, struct_projs, strict=True):
             if struct_proj is None or struct_proj.numel() == 0:
                 continue
 
@@ -1166,7 +1166,7 @@ class ExtractorRuntimeMixin:
             active_tokens, active_queries, mask_invalid=True
         )
 
-        logits_by_sample = dict(zip(active_indices, direct_logits))
+        logits_by_sample = dict(zip(active_indices, direct_logits, strict=True))
         for (sample_idx, task_idx), (start, stop, count_dim, field_dim) in query_slices.items():
             task_logits = logits_by_sample[sample_idx][start:stop]
             raw_logits[sample_idx][task_idx] = task_logits.reshape(
@@ -1178,21 +1178,21 @@ class ExtractorRuntimeMixin:
     def _extract_sample(
         self,
         token_embs: torch.Tensor,
-        schema_embs: List[List[torch.Tensor]],
-        schema_tokens_list: List[List[str]],
-        task_types: List[str],
-        text_tokens: List[str],
+        schema_embs: list[list[torch.Tensor]],
+        schema_tokens_list: list[list[str]],
+        task_types: list[str],
+        text_tokens: list[str],
         original_text: str,
-        schema: Dict,
-        start_mapping: List[int],
-        end_mapping: List[int],
+        schema: dict,
+        start_mapping: list[int],
+        end_mapping: list[int],
         threshold: float,
-        metadata: Dict,
+        metadata: dict,
         include_confidence: bool,
         include_spans: bool,
-        raw_span_logits: Optional[List[Optional[torch.Tensor]]] = None,
-        pred_counts: Optional[List[int]] = None,
-    ) -> Dict[str, Any]:
+        raw_span_logits: list[torch.Tensor | None] | None = None,
+        pred_counts: list[int] | None = None,
+    ) -> dict[str, Any]:
         """Extract from single sample using precomputed direct span logits."""
         results = {}
         raw_span_logits = raw_span_logits or [None] * len(task_types)
@@ -1207,7 +1207,7 @@ class ExtractorRuntimeMixin:
 
         text_len = len(start_mapping)
 
-        for i, (schema_tokens, task_type) in enumerate(zip(schema_tokens_list, task_types)):
+        for i, (schema_tokens, task_type) in enumerate(zip(schema_tokens_list, task_types, strict=True)):
             if len(schema_tokens) < 4 or not schema_embs[i]:
                 continue
 
@@ -1230,7 +1230,7 @@ class ExtractorRuntimeMixin:
 
     @staticmethod
     def _schema_result_name(
-        schema_tokens: List[str], task_type: str, metadata: Dict
+        schema_tokens: list[str], task_type: str, metadata: dict
     ) -> str:
         """Name a task's result from its prompt token.
 
@@ -1246,8 +1246,8 @@ class ExtractorRuntimeMixin:
 
     @staticmethod
     def _resolve_classification_config(
-        prompt_str: str, classifications: List[Dict]
-    ) -> Optional[Dict]:
+        prompt_str: str, classifications: list[dict]
+    ) -> dict | None:
         """Find the classification config that owns ``prompt_str``."""
         best = None
         for config in classifications:
@@ -1266,11 +1266,11 @@ class ExtractorRuntimeMixin:
 
     def _extract_classification_result(
         self,
-        results: Dict,
+        results: dict,
         schema_name: str,
-        schema: Dict,
+        schema: dict,
         embs: torch.Tensor,
-        schema_tokens: List[str],
+        schema_tokens: list[str],
         temperature: float = 1.0,
     ):
         """Extract classification result."""
@@ -1286,11 +1286,11 @@ class ExtractorRuntimeMixin:
 
     def _compute_classification_probabilities(
         self,
-        schema: Dict,
+        schema: dict,
         embs: torch.Tensor,
-        schema_tokens: List[str],
+        schema_tokens: list[str],
         temperature: float = 1.0,
-    ) -> Optional[Tuple[str, Dict, torch.Tensor]]:
+    ) -> tuple[str, dict, torch.Tensor] | None:
         """Compute classification probabilities without reading device values."""
         prompt_str = schema_tokens[2]
         cls_config = self._resolve_classification_config(
@@ -1319,9 +1319,9 @@ class ExtractorRuntimeMixin:
 
     @staticmethod
     def _decode_classification_probabilities(
-        results: Dict,
+        results: dict,
         schema_name: str,
-        cls_config: Dict,
+        cls_config: dict,
         probs: torch.Tensor,
     ) -> None:
         """Decode precomputed probabilities on either CPU or an accelerator."""
@@ -1348,20 +1348,20 @@ class ExtractorRuntimeMixin:
 
     def _extract_span_result(
         self,
-        results: Dict,
+        results: dict,
         schema_name: str,
         task_type: str,
-        raw_logits: Optional[torch.Tensor],
+        raw_logits: torch.Tensor | None,
         pred_count: int,
-        schema_tokens: List[str],
-        text_tokens: List[str],
+        schema_tokens: list[str],
+        text_tokens: list[str],
         text_len: int,
         original_text: str,
-        start_mapping: List[int],
-        end_mapping: List[int],
+        start_mapping: list[int],
+        end_mapping: list[int],
         threshold: float,
-        metadata: Dict,
-        cls_fields: Dict,
+        metadata: dict,
+        cls_fields: dict,
         include_confidence: bool,
         include_spans: bool,
     ):
@@ -1408,21 +1408,21 @@ class ExtractorRuntimeMixin:
 
     def _decode_span_probabilities(
         self,
-        results: Dict,
+        results: dict,
         schema_name: str,
         task_type: str,
-        field_names: List[str],
+        field_names: list[str],
         span_scores: torch.Tensor,
         raw_logits: torch.Tensor,
         pred_count: int,
         text_len: int,
-        text_tokens: List[str],
+        text_tokens: list[str],
         original_text: str,
-        start_mapping: List[int],
-        end_mapping: List[int],
+        start_mapping: list[int],
+        end_mapping: list[int],
         threshold: float,
-        metadata: Dict,
-        cls_fields: Dict,
+        metadata: dict,
+        cls_fields: dict,
         include_confidence: bool,
         include_spans: bool,
     ) -> None:
@@ -1492,18 +1492,18 @@ class ExtractorRuntimeMixin:
 
     def _extract_entities(
         self,
-        entity_names: List[str],
+        entity_names: list[str],
         span_scores: torch.Tensor,
         text_len: int,
-        text_tokens: List[str],
+        text_tokens: list[str],
         text: str,
-        start_map: List[int],
-        end_map: List[int],
+        start_map: list[int],
+        end_map: list[int],
         threshold: float,
-        metadata: Dict,
+        metadata: dict,
         include_confidence: bool,
         include_spans: bool,
-    ) -> List[Dict]:
+    ) -> list[dict]:
         """Extract entity results."""
         scores = span_scores[0, :, -text_len:]
         entity_results = OrderedDict()
@@ -1560,23 +1560,23 @@ class ExtractorRuntimeMixin:
 
     def _extract_entities_with_attributes(
         self,
-        entity_names: List[str],
+        entity_names: list[str],
         span_scores: torch.Tensor,
         raw_logits: torch.Tensor,
         text_len: int,
         text: str,
-        start_map: List[int],
-        end_map: List[int],
+        start_map: list[int],
+        end_map: list[int],
         threshold: float,
-        metadata: Dict,
+        metadata: dict,
         include_confidence: bool,
         include_spans: bool,
-    ) -> List[Dict]:
+    ) -> list[dict]:
         """Extract content entities and attach configured attribute values."""
         groups = metadata.get("entity_attribute_groups", {})
         prompt_labels = metadata.get("entity_attribute_prompt_labels", {})
         attribute_labels = metadata.get("entity_attribute_labels", set())
-        group_indices: Dict[str, Any] = {}
+        group_indices: dict[str, Any] = {}
         for group_name, group in groups.items():
             present = [
                 (label, entity_names.index(prompt_labels.get(label, label)))
@@ -1584,7 +1584,7 @@ class ExtractorRuntimeMixin:
                 if prompt_labels.get(label, label) in entity_names
             ]
             if present:
-                labels, indices = zip(*present)
+                labels, indices = zip(*present, strict=True)
                 group_indices[group_name] = (
                     list(labels),
                     torch.tensor(indices, device=raw_logits.device),
@@ -1610,8 +1610,8 @@ class ExtractorRuntimeMixin:
             )
 
             starts, widths = torch.where(entity_scores >= entity_threshold)
-            found: List[Dict[str, Any]] = []
-            for start, width in zip(starts.tolist(), widths.tolist()):
+            found: list[dict[str, Any]] = []
+            for start, width in zip(starts.tolist(), widths.tolist(), strict=True):
                 end = start + width + 1
                 if not (0 <= start < text_len and end <= text_len):
                     continue
@@ -1660,10 +1660,10 @@ class ExtractorRuntimeMixin:
         logits: torch.Tensor,
         start: int,
         width: int,
-        group_indices: Dict[str, Any],
+        group_indices: dict[str, Any],
         entity_name: str,
-    ) -> Dict[str, Any]:
-        assigned: Dict[str, Any] = {}
+    ) -> dict[str, Any]:
+        assigned: dict[str, Any] = {}
         for group_name, (labels, indices, group) in group_indices.items():
             if group.applies_to is not None and entity_name not in group.applies_to:
                 continue
@@ -1685,9 +1685,9 @@ class ExtractorRuntimeMixin:
         return assigned
 
     @staticmethod
-    def _dedupe_attributed_entities(found: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _dedupe_attributed_entities(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
         found.sort(key=lambda item: item["confidence"], reverse=True)
-        kept: List[Dict[str, Any]] = []
+        kept: list[dict[str, Any]] = []
         for item in found:
             if not any(
                 not (item["end"] <= other["start"] or item["start"] >= other["end"])
@@ -1698,9 +1698,9 @@ class ExtractorRuntimeMixin:
 
     @classmethod
     def _format_attributed_entity(
-        cls, entity: Dict[str, Any], include_confidence: bool, include_spans: bool
-    ) -> Dict[str, Any]:
-        result: Dict[str, Any] = {"text": entity["text"]}
+        cls, entity: dict[str, Any], include_confidence: bool, include_spans: bool
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = {"text": entity["text"]}
         if include_confidence:
             result["confidence"] = entity["confidence"]
         if include_spans:
@@ -1714,19 +1714,19 @@ class ExtractorRuntimeMixin:
     def _extract_relations(
         self,
         rel_name: str,
-        field_names: List[str],
+        field_names: list[str],
         span_scores: torch.Tensor,
         count: int,
         text_len: int,
-        text_tokens: List[str],
+        text_tokens: list[str],
         text: str,
-        start_map: List[int],
-        end_map: List[int],
+        start_map: list[int],
+        end_map: list[int],
         threshold: float,
-        metadata: Dict,
+        metadata: dict,
         include_confidence: bool,
         include_spans: bool,
-    ) -> List[Union[Tuple[str, str], Dict]]:
+    ) -> list[tuple[str, str] | dict]:
         """Extract relation results with optional confidence and position info."""
         instances = []
 
@@ -1802,20 +1802,20 @@ class ExtractorRuntimeMixin:
     def _extract_structures(
         self,
         struct_name: str,
-        field_names: List[str],
+        field_names: list[str],
         span_scores: torch.Tensor,
         count: int,
         text_len: int,
-        text_tokens: List[str],
+        text_tokens: list[str],
         text: str,
-        start_map: List[int],
-        end_map: List[int],
+        start_map: list[int],
+        end_map: list[int],
         threshold: float,
-        metadata: Dict,
-        cls_fields: Dict,
+        metadata: dict,
+        cls_fields: dict,
         include_confidence: bool,
         include_spans: bool,
-    ) -> List[Dict]:
+    ) -> list[dict]:
         """Extract structure results with optional position tracking."""
         instances = []
         ordered_fields = metadata.get("field_orders", {}).get(struct_name, field_names)
@@ -1923,9 +1923,9 @@ class ExtractorRuntimeMixin:
         threshold: float,
         text_len: int,
         text: str,
-        start_map: List[int],
-        end_map: List[int],
-    ) -> List[Tuple[str, float, int, int]]:
+        start_map: list[int],
+        end_map: list[int],
+    ) -> list[tuple[str, float, int, int]]:
         """Find valid spans above threshold. Returns (text, confidence, char_start, char_end)."""
         if (
             FAST_CORE is not None
@@ -1939,7 +1939,7 @@ class ExtractorRuntimeMixin:
             spans = []
             map_len = len(start_map)
             end_map_len = len(end_map)
-            for start, end, conf in zip(starts_l, ends_l, confs_l):
+            for start, end, conf in zip(starts_l, ends_l, confs_l, strict=True):
                 if start < map_len and end - 1 < end_map_len:
                     char_start = start_map[start]
                     char_end = end_map[end - 1]
@@ -1955,7 +1955,7 @@ class ExtractorRuntimeMixin:
 
         confs = scores[starts, widths].tolist()
         spans = []
-        for start, width, conf in zip(starts.tolist(), widths.tolist(), confs):
+        for start, width, conf in zip(starts.tolist(), widths.tolist(), confs, strict=True):
             end = start + width + 1
             if 0 <= start < text_len and end <= text_len:
                 try:
@@ -1972,12 +1972,12 @@ class ExtractorRuntimeMixin:
 
     def _format_spans(
         self,
-        spans: List[Tuple],
+        spans: list[tuple],
         include_confidence: bool,
         include_spans: bool = False,
         already_finalized: bool = False,
-        overlap_policy: Optional[str] = None,
-    ) -> Union[List[str], List[Dict], List[Tuple]]:
+        overlap_policy: str | None = None,
+    ) -> list[str] | list[dict] | list[tuple]:
         """Format entity spans after canonical overlap decoding."""
         if not spans:
             return []
@@ -1999,7 +1999,7 @@ class ExtractorRuntimeMixin:
         else:
             return [s[0] for s in selected]
 
-    def _find_choice_idx(self, choice: str, tokens: List[str]) -> int:
+    def _find_choice_idx(self, choice: str, tokens: list[str]) -> int:
         """Find index of choice in tokens."""
         choice_lower = choice.lower()
         for i, tok in enumerate(tokens):
@@ -2013,11 +2013,11 @@ class ExtractorRuntimeMixin:
 
     def format_results(
         self,
-        results: Dict,
+        results: dict,
         include_confidence: bool = False,
-        requested_relations: Optional[List[str]] = None,
-        classification_tasks: Optional[List[str]] = None,
-    ) -> Dict[str, Any]:
+        requested_relations: list[str] | None = None,
+        classification_tasks: list[str] | None = None,
+    ) -> dict[str, Any]:
         """Format extraction results."""
         return format_results(
             results,
@@ -2026,10 +2026,10 @@ class ExtractorRuntimeMixin:
             classification_tasks=classification_tasks,
         )
 
-    def _format_entity_dict(self, entities: Dict, include_confidence: bool) -> Dict:
+    def _format_entity_dict(self, entities: dict, include_confidence: bool) -> dict:
         return format_entity_dict(entities, include_confidence)
 
-    def _format_struct(self, struct: Dict, include_confidence: bool) -> Dict:
+    def _format_struct(self, struct: dict, include_confidence: bool) -> dict:
         return format_struct(struct, include_confidence)
 
     # =========================================================================
@@ -2044,9 +2044,9 @@ class ExtractorRuntimeMixin:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        max_len: Optional[int] = None,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict:
+        max_len: int | None = None,
+        overlap_policy: str | None = None,
+    ) -> dict:
         """Extract from single text."""
         return self.batch_extract(
             [text],
@@ -2073,8 +2073,8 @@ class ExtractorRuntimeMixin:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict:
+        overlap_policy: str | None = None,
+    ) -> dict:
         """Extract from a long document with overlapping word chunks."""
         return self.batch_extract_long(
             [text],
@@ -2092,8 +2092,8 @@ class ExtractorRuntimeMixin:
 
     def batch_extract_long(
         self,
-        texts: List[str],
-        schemas: Union[Schema, List[Schema], Dict, List[Dict]],
+        texts: list[str],
+        schemas: Schema | list[Schema] | dict | list[dict],
         batch_size: int = 8,
         threshold: float = 0.5,
         num_workers: int = 0,
@@ -2102,8 +2102,8 @@ class ExtractorRuntimeMixin:
         include_spans: bool = False,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
+        overlap_policy: str | None = None,
+    ) -> list[dict[str, Any]]:
         """Extract from long documents by scanning overlapping word chunks."""
         if not format_results:
             raise ValueError("batch_extract_long currently requires format_results=True")
@@ -2117,12 +2117,12 @@ class ExtractorRuntimeMixin:
         else:
             schema_list = [schemas] * len(texts)
 
-        all_chunk_texts: List[str] = []
-        all_chunk_schemas: List[Any] = []
+        all_chunk_texts: list[str] = []
+        all_chunk_schemas: list[Any] = []
         doc_chunks = []
-        doc_chunk_counts: List[int] = []
+        doc_chunk_counts: list[int] = []
 
-        for text, schema in zip(texts, schema_list):
+        for text, schema in zip(texts, schema_list, strict=True):
             chunks = split_text_into_chunks(
                 text,
                 chunk_size=chunk_size,
@@ -2148,9 +2148,9 @@ class ExtractorRuntimeMixin:
             overlap_policy=overlap_policy,
         )
 
-        merged_results: List[Dict[str, Any]] = []
+        merged_results: list[dict[str, Any]] = []
         offset = 0
-        for text, schema, chunks, count in zip(texts, schema_list, doc_chunks, doc_chunk_counts):
+        for text, schema, chunks, count in zip(texts, schema_list, doc_chunks, doc_chunk_counts, strict=True):
             results_for_doc = chunk_results[offset : offset + count]
             merged_results.append(
                 merge_chunk_results(
@@ -2187,9 +2187,9 @@ class ExtractorRuntimeMixin:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        max_len: Optional[int] = None,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict:
+        max_len: int | None = None,
+        overlap_policy: str | None = None,
+    ) -> dict:
         """Extract entities from text."""
         schema = self.create_schema().entities(entity_types)
         return self.extract(
@@ -2215,8 +2215,8 @@ class ExtractorRuntimeMixin:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict:
+        overlap_policy: str | None = None,
+    ) -> dict:
         """Extract entities from a long document with overlapping word chunks."""
         schema = self.create_schema().entities(entity_types)
         return self.extract_long(
@@ -2235,16 +2235,16 @@ class ExtractorRuntimeMixin:
 
     def batch_extract_entities(
         self,
-        texts: List[str],
+        texts: list[str],
         entity_types,
         batch_size: int = 8,
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        max_len: Optional[int] = None,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict]:
+        max_len: int | None = None,
+        overlap_policy: str | None = None,
+    ) -> list[dict]:
         """Batch extract entities."""
         schema = self.create_schema().entities(entity_types)
         return self.batch_extract(
@@ -2262,7 +2262,7 @@ class ExtractorRuntimeMixin:
 
     def batch_extract_entities_long(
         self,
-        texts: List[str],
+        texts: list[str],
         entity_types,
         batch_size: int = 8,
         threshold: float = 0.5,
@@ -2272,8 +2272,8 @@ class ExtractorRuntimeMixin:
         include_spans: bool = False,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict]:
+        overlap_policy: str | None = None,
+    ) -> list[dict]:
         """Batch extract entities from long documents with overlapping word chunks."""
         schema = self.create_schema().entities(entity_types)
         return self.batch_extract_long(
@@ -2293,14 +2293,14 @@ class ExtractorRuntimeMixin:
     def classify_text(
         self,
         text: str,
-        tasks: Dict,
+        tasks: dict,
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        max_len: Optional[int] = None,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict:
+        max_len: int | None = None,
+        overlap_policy: str | None = None,
+    ) -> dict:
         """Classify text."""
         schema = self._classification_schema(tasks)
         return self.extract(
@@ -2316,16 +2316,16 @@ class ExtractorRuntimeMixin:
 
     def batch_classify_text(
         self,
-        texts: List[str],
-        tasks: Dict,
+        texts: list[str],
+        tasks: dict,
         batch_size: int = 8,
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        max_len: Optional[int] = None,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict]:
+        max_len: int | None = None,
+        overlap_policy: str | None = None,
+    ) -> list[dict]:
         """Batch classify texts."""
         schema = self._classification_schema(tasks)
         return self.batch_extract(
@@ -2344,7 +2344,7 @@ class ExtractorRuntimeMixin:
     def classify_text_long(
         self,
         text: str,
-        tasks: Dict,
+        tasks: dict,
         threshold: float = 0.5,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
@@ -2353,8 +2353,8 @@ class ExtractorRuntimeMixin:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict:
+        overlap_policy: str | None = None,
+    ) -> dict:
         """Classify a long document and merge chunk-level decisions."""
         return self.extract_long(
             text,
@@ -2372,8 +2372,8 @@ class ExtractorRuntimeMixin:
 
     def batch_classify_text_long(
         self,
-        texts: List[str],
-        tasks: Dict,
+        texts: list[str],
+        tasks: dict,
         batch_size: int = 8,
         threshold: float = 0.5,
         num_workers: int = 0,
@@ -2382,8 +2382,8 @@ class ExtractorRuntimeMixin:
         include_spans: bool = False,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict]:
+        overlap_policy: str | None = None,
+    ) -> list[dict]:
         """Classify long documents and merge each document independently."""
         return self.batch_extract_long(
             texts,
@@ -2399,7 +2399,7 @@ class ExtractorRuntimeMixin:
             overlap_policy=overlap_policy,
         )
 
-    def _classification_schema(self, tasks: Dict) -> Schema:
+    def _classification_schema(self, tasks: dict) -> Schema:
         schema = self.create_schema()
         for name, config in tasks.items():
             if isinstance(config, dict) and "labels" in config:
@@ -2413,14 +2413,14 @@ class ExtractorRuntimeMixin:
     def extract_json(
         self,
         text: str,
-        structures: Dict,
+        structures: dict,
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        max_len: Optional[int] = None,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict:
+        max_len: int | None = None,
+        overlap_policy: str | None = None,
+    ) -> dict:
         """Extract structured data."""
         return self.extract(
             text,
@@ -2435,16 +2435,16 @@ class ExtractorRuntimeMixin:
 
     def batch_extract_json(
         self,
-        texts: List[str],
-        structures: Dict,
+        texts: list[str],
+        structures: dict,
         batch_size: int = 8,
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        max_len: Optional[int] = None,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict]:
+        max_len: int | None = None,
+        overlap_policy: str | None = None,
+    ) -> list[dict]:
         """Batch extract structured data."""
         return self.batch_extract(
             texts,
@@ -2462,7 +2462,7 @@ class ExtractorRuntimeMixin:
     def extract_json_long(
         self,
         text: str,
-        structures: Dict,
+        structures: dict,
         threshold: float = 0.5,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
@@ -2471,8 +2471,8 @@ class ExtractorRuntimeMixin:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict:
+        overlap_policy: str | None = None,
+    ) -> dict:
         """Extract structured data from a long document."""
         return self.extract_long(
             text,
@@ -2490,8 +2490,8 @@ class ExtractorRuntimeMixin:
 
     def batch_extract_json_long(
         self,
-        texts: List[str],
-        structures: Dict,
+        texts: list[str],
+        structures: dict,
         batch_size: int = 8,
         threshold: float = 0.5,
         num_workers: int = 0,
@@ -2500,8 +2500,8 @@ class ExtractorRuntimeMixin:
         include_spans: bool = False,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict]:
+        overlap_policy: str | None = None,
+    ) -> list[dict]:
         """Batch extract structured data from long documents."""
         return self.batch_extract_long(
             texts,
@@ -2517,7 +2517,7 @@ class ExtractorRuntimeMixin:
             overlap_policy=overlap_policy,
         )
 
-    def _json_schema(self, structures: Dict) -> Schema:
+    def _json_schema(self, structures: dict) -> Schema:
         schema = self.create_schema()
         record_mode = "natural" if getattr(self, "enable_records", False) else None
         for parent, fields in structures.items():
@@ -2553,9 +2553,9 @@ class ExtractorRuntimeMixin:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        max_len: Optional[int] = None,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict:
+        max_len: int | None = None,
+        overlap_policy: str | None = None,
+    ) -> dict:
         """Extract relations."""
         schema = self.create_schema().relations(relation_types)
         return self.extract(
@@ -2571,16 +2571,16 @@ class ExtractorRuntimeMixin:
 
     def batch_extract_relations(
         self,
-        texts: List[str],
+        texts: list[str],
         relation_types,
         batch_size: int = 8,
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        max_len: Optional[int] = None,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict]:
+        max_len: int | None = None,
+        overlap_policy: str | None = None,
+    ) -> list[dict]:
         """Batch extract relations."""
         schema = self.create_schema().relations(relation_types)
         return self.batch_extract(
@@ -2608,8 +2608,8 @@ class ExtractorRuntimeMixin:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict:
+        overlap_policy: str | None = None,
+    ) -> dict:
         """Extract relations from a long document."""
         return self.extract_long(
             text,
@@ -2627,7 +2627,7 @@ class ExtractorRuntimeMixin:
 
     def batch_extract_relations_long(
         self,
-        texts: List[str],
+        texts: list[str],
         relation_types,
         batch_size: int = 8,
         threshold: float = 0.5,
@@ -2637,8 +2637,8 @@ class ExtractorRuntimeMixin:
         include_spans: bool = False,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict]:
+        overlap_policy: str | None = None,
+    ) -> list[dict]:
         """Batch extract relations from long documents."""
         return self.batch_extract_long(
             texts,
@@ -2655,8 +2655,8 @@ class ExtractorRuntimeMixin:
         )
 
     def _parse_field_spec(
-        self, spec: Union[str, Dict]
-    ) -> Tuple[str, str, Optional[List[str]], Optional[str]]:
+        self, spec: str | dict
+    ) -> tuple[str, str, list[str] | None, str | None]:
         """Parse field specification string or dictionary."""
         if isinstance(spec, dict):
             return (

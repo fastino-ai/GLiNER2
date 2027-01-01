@@ -6,10 +6,10 @@ importing the schema or compiler modules.
 """
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping, Optional, Sequence
+from typing import Any
 
 
 def _get(value: Any, *names: str, default: Any = None) -> Any:
@@ -53,11 +53,11 @@ def _relation_key(value: Any) -> tuple[Any, Any, Any]:
     return (_label(value), _identity(_endpoint(value, "head")), _identity(_endpoint(value, "tail")))
 
 
-def _matches(relation: Any, relation_type: Optional[str]) -> bool:
+def _matches(relation: Any, relation_type: str | None) -> bool:
     return relation_type is None or _label(relation) == relation_type
 
 
-class Constraint(ABC):
+class Constraint:
     """Base API for incremental, decoder-independent constraints.
 
     ``allows`` checks a candidate against already accepted output. ``apply``
@@ -103,7 +103,7 @@ class Constraint(ABC):
 
 @dataclass(frozen=True)
 class TypedEndpoints(Constraint):
-    relation: Optional[str] = None
+    relation: str | None = None
     head_types: tuple[str, ...] = ()
     tail_types: tuple[str, ...] = ()
 
@@ -120,7 +120,7 @@ class TypedEndpoints(Constraint):
 
 @dataclass(frozen=True)
 class NoSelfLoops(Constraint):
-    relation: Optional[str] = None
+    relation: str | None = None
 
     def allows(self, candidate: Any, relations: Sequence[Any] = (), entities: Sequence[Any] = ()) -> bool:
         return not _matches(candidate, self.relation) or _identity(_endpoint(candidate, "head")) != _identity(_endpoint(candidate, "tail"))
@@ -128,7 +128,7 @@ class NoSelfLoops(Constraint):
 
 @dataclass(frozen=True)
 class UniqueRelationPair(Constraint):
-    relation: Optional[str] = None
+    relation: str | None = None
     directed: bool = True
 
     def allows(self, candidate: Any, relations: Sequence[Any] = (), entities: Sequence[Any] = ()) -> bool:
@@ -146,7 +146,7 @@ class UniqueRelationPair(Constraint):
 
 @dataclass(frozen=True)
 class UniqueRelationSlot(Constraint):
-    relation: Optional[str] = None
+    relation: str | None = None
     slot: str = "head"
 
     def __post_init__(self) -> None:
@@ -215,7 +215,7 @@ class EntityOverlapPolicy(Constraint):
 @dataclass(frozen=True)
 class MaxRelationsPerHead(Constraint):
     limit: int
-    relation: Optional[str] = None
+    relation: str | None = None
 
     def __post_init__(self) -> None:
         if self.limit < 0:
@@ -231,7 +231,7 @@ class MaxRelationsPerHead(Constraint):
 @dataclass(frozen=True)
 class MaxRelationsPerTail(Constraint):
     limit: int
-    relation: Optional[str] = None
+    relation: str | None = None
 
     def __post_init__(self) -> None:
         if self.limit < 0:

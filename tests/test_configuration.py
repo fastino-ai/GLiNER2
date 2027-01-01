@@ -11,16 +11,15 @@ import json
 import pytest
 
 from gliner2.configuration import (
+    BoundaryHeadSettings,
     ExtractorConfig,
     SpanHeadSettings,
-    BoundaryHeadSettings,
-    normalize_architecture,
-    validate_span_head,
-    validate_boundary_head,
-    migrate_config_dict,
     architecture_from_config,
+    migrate_config_dict,
+    normalize_architecture,
+    validate_boundary_head,
+    validate_span_head,
 )
-
 
 # ---------------------------------------------------------------------------
 # normalize_architecture

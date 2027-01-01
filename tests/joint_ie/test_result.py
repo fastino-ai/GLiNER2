@@ -2,8 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from gliner2.joint_ie.long_text import extract_long_text
 from gliner2.joint_ie.lattice import SpanRef
+from gliner2.joint_ie.long_text import extract_long_text
 from gliner2.joint_ie.result import JointEntity, JointRelation, JointResult, ResultBuilder
 
 
@@ -57,7 +57,7 @@ def test_long_text_remaps_dedupes_and_keeps_relations_chunk_local():
             relations = []
             people = [entity for entity in entities if entity.type == "person"]
             orgs = [entity for entity in entities if entity.type == "org"]
-            for person, org in zip(people, orgs):
+            for person, org in zip(people, orgs, strict=False):
                 relations.append(JointRelation("works_for", person.id, org.id, 0.7))
             return JointResult(text, entities, relations)
 

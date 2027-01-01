@@ -47,36 +47,39 @@ import random
 import shutil
 import sys
 import time
-from abc import ABC, abstractmethod
-from dataclasses import dataclass, field, fields as dataclass_fields, is_dataclass, asdict
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import fields as dataclass_fields
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any
 
 import numpy as np
 import torch
+import torch.distributed as dist
 import torch.nn as nn
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import LambdaLR
 from torch.utils.data import DataLoader, Dataset, DistributedSampler
-import torch.distributed as dist
 from tqdm.auto import tqdm
 
-from gliner2.processor import SchemaTransformer, SamplingConfig
-from gliner2.utils.device_errors import is_fatal_device_error
-from gliner2.utils.sync_probe import count_cuda_syncs
+from gliner2.processor import SchemaTransformer
 
 # Import training data classes
 from gliner2.training.config import TrainingConfig
 from gliner2.training.data import (
-    InputExample, TrainingDataset, DataValidationError,
-    DataFormat, detect_data_format, DataLoader_Factory, TrainDataInput
+    DataLoader_Factory,
+    InputExample,
+    TrainDataInput,
+    TrainingDataset,
 )
+from gliner2.training.row_order import ConsumedRowOrder
 from gliner2.training.sampler import (
     DistributedLengthGroupedSampler,
     LengthGroupedSampler,
 )
-from gliner2.training.row_order import ConsumedRowOrder
+from gliner2.utils.device_errors import is_fatal_device_error
+from gliner2.utils.sync_probe import count_cuda_syncs
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +151,7 @@ class ExtractorDataset(Dataset):
         self.track_row_ordinals = False
 
     @staticmethod
-    def _record_text(record: Dict[str, Any]) -> str:
+    def _record_text(record: dict[str, Any]) -> str:
         return str(record.get("input", record.get("text", "")))
 
     def _length_fingerprint(self) -> str:
@@ -159,7 +162,7 @@ class ExtractorDataset(Dataset):
             digest.update(text.encode("utf-8"))
         return digest.hexdigest()
 
-    def _load_or_compute_lengths(self, source: TrainDataInput) -> Tuple[int, ...]:
+    def _load_or_compute_lengths(self, source: TrainDataInput) -> tuple[int, ...]:
         """Return cached inexpensive token-count estimates for bucketing.
 
         A single JSONL source gets a ``.lengths.npy`` sidecar plus fingerprint
@@ -208,7 +211,7 @@ class ExtractorDataset(Dataset):
     def __len__(self) -> int:
         return len(self.data)
 
-    def __getitem__(self, idx: int) -> Tuple[str, Dict]:
+    def __getitem__(self, idx: int) -> tuple[str, dict]:
         record = self.data[idx]
         # Handle both formats
         if "input" in record:
@@ -219,22 +222,22 @@ class ExtractorDataset(Dataset):
 
     # Factory methods for explicit creation
     @classmethod
-    def from_jsonl(cls, paths: Union[str, Path, List], **kwargs) -> 'ExtractorDataset':
+    def from_jsonl(cls, paths: str | Path | list, **kwargs) -> ExtractorDataset:
         """Create from JSONL file(s)."""
         return cls(paths, **kwargs)
 
     @classmethod
-    def from_examples(cls, examples: List[InputExample], **kwargs) -> 'ExtractorDataset':
+    def from_examples(cls, examples: list[InputExample], **kwargs) -> ExtractorDataset:
         """Create from list of InputExample."""
         return cls(examples, **kwargs)
 
     @classmethod
-    def from_training_dataset(cls, dataset: TrainingDataset, **kwargs) -> 'ExtractorDataset':
+    def from_training_dataset(cls, dataset: TrainingDataset, **kwargs) -> ExtractorDataset:
         """Create from TrainingDataset."""
         return cls(dataset, **kwargs)
 
     @classmethod
-    def from_dicts(cls, dicts: List[Dict], **kwargs) -> 'ExtractorDataset':
+    def from_dicts(cls, dicts: list[dict], **kwargs) -> ExtractorDataset:
         """Create from list of dicts."""
         return cls(dicts, **kwargs)
 
@@ -249,8 +252,8 @@ class ExtractorCollator:
     def __init__(
             self, processor: SchemaTransformer, is_training: bool = True,
             max_len=None, architecture: str = "span",
-            max_gold_per_query: Optional[int] = 32,
-            build_targets: Optional[bool] = None,
+            max_gold_per_query: int | None = 32,
+            build_targets: bool | None = None,
             on_capacity_exceeded: str = "raise",
             allow_invalid_samples: bool = False,
             dedupe_contained_entity_spans: bool = True,
@@ -275,7 +278,7 @@ class ExtractorCollator:
         self.dedupe_contained_entity_spans = dedupe_contained_entity_spans
         self.track_row_ordinals = track_row_ordinals
 
-    def __call__(self, batch: List[Tuple[str, Dict]]):
+    def __call__(self, batch: list[tuple[str, dict]]):
         """
         Convert batch of (text, schema) tuples to PreprocessedBatch.
 
@@ -340,7 +343,7 @@ class TrainingMetrics:
     samples_seen: int = 0
     throughput: float = 0.0
 
-    def to_dict(self) -> Dict[str, float]:
+    def to_dict(self) -> dict[str, float]:
         return asdict(self)
 
 
@@ -444,7 +447,7 @@ class ExtractorTrainer:
             processor: SchemaTransformer = None,
             train_data: TrainDataInput = None,
             eval_data: TrainDataInput = None,
-            compute_metrics: Optional[Callable] = None,
+            compute_metrics: Callable | None = None,
     ):
         self.model = model
         self.config = config
@@ -821,7 +824,7 @@ class ExtractorTrainer:
         base_model = self.model.module if self.is_distributed and hasattr(self.model, "module") else self.model
         return getattr(base_model, "config", None)
 
-    def _validate_training_setup(self, train_dataset: ExtractorDataset, eval_dataset: Optional[ExtractorDataset]):
+    def _validate_training_setup(self, train_dataset: ExtractorDataset, eval_dataset: ExtractorDataset | None):
         """Validate training setup and raise informative errors for edge cases."""
         # Check if dataset is empty
         if len(train_dataset) == 0:
@@ -1035,7 +1038,7 @@ class ExtractorTrainer:
             logger.warning(message)
 
     @staticmethod
-    def _proposal_metric_ratios(values: Dict[str, Any], prefix: str) -> Dict[str, float]:
+    def _proposal_metric_ratios(values: dict[str, Any], prefix: str) -> dict[str, float]:
         """Convert accumulated proposal diagnostic counts to public ratios."""
         def scalar(name: str) -> float:
             value = values.get(name)
@@ -1048,7 +1051,7 @@ class ExtractorTrainer:
         gold_total = scalar("proposal_gold_total")
         boundary_total = scalar("boundary_total")
         valid_queries = scalar("valid_queries")
-        result: Dict[str, float] = {}
+        result: dict[str, float] = {}
         if gold_total > 0:
             result[f"{prefix}_proposal_oracle_recall"] = (
                 scalar("proposal_gold_hit") / gold_total
@@ -1174,7 +1177,7 @@ class ExtractorTrainer:
 
     @staticmethod
     def recall_gate_exit_code(
-        metrics: Dict[str, float],
+        metrics: dict[str, float],
         *,
         overall_gate: float = 0.97,
         long_gate: float = 0.93,
@@ -1184,14 +1187,14 @@ class ExtractorTrainer:
         long_recall = metrics.get("dry_run_recall_length_9_plus", 1.0)
         return int(overall < overall_gate or long_recall < long_gate)
 
-    def _run_recall_dry_run(self, train_loader) -> Dict[str, float]:
+    def _run_recall_dry_run(self, train_loader) -> dict[str, float]:
         """Measure injection-off proposal recall without updating parameters."""
         model = self.model.module if hasattr(self.model, "module") else self.model
         if getattr(model, "architecture", "span") != "boundary":
             raise ValueError("dry_run_recall_steps requires architecture='boundary'")
         was_training = self.model.training
         self.model.eval()
-        counts: Dict[str, torch.Tensor] = {}
+        counts: dict[str, torch.Tensor] = {}
         with torch.no_grad():
             for step, batch in enumerate(train_loader):
                 if step >= self.config.dry_run_recall_steps:
@@ -1225,11 +1228,11 @@ class ExtractorTrainer:
             )
         )
         metrics["dry_run_candidate_budget"] = float(
-            (
+            
                 model.boundary_head.settings.pool_size
                 if active_pool == "shared"
                 else model.boundary_head.settings.candidate_budget
-            )
+            
         )
         metrics["dry_run_per_query_candidate_budget"] = float(
             model.boundary_head.settings.candidate_budget
@@ -1359,7 +1362,7 @@ class ExtractorTrainer:
             row_order_attempt_id: str | None = None,
             row_order_identities: Sequence[str] | None = None,
             row_order_source_binding: str | None = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Main training loop.
 
@@ -1762,7 +1765,7 @@ class ExtractorTrainer:
             result["consumed_row_order"] = self._row_order_receipt.receipt()
         return result
 
-    def _evaluate(self, eval_dataset: ExtractorDataset) -> Dict[str, float]:
+    def _evaluate(self, eval_dataset: ExtractorDataset) -> dict[str, float]:
         logger.info("Running evaluation...")
         self.model.eval()
         self.processor.change_mode(is_training=False)
@@ -1789,7 +1792,7 @@ class ExtractorTrainer:
         total_struct_loss = 0.0
         total_count_loss = 0.0
         num_batches = 0
-        proposal_counts: Dict[str, torch.Tensor] = {}
+        proposal_counts: dict[str, torch.Tensor] = {}
 
         use_amp = self.config.fp16 or self.config.bf16
         amp_dtype = torch.bfloat16 if self.config.bf16 else torch.float16
@@ -1866,7 +1869,7 @@ class ExtractorTrainer:
 
         return metrics
 
-    def _check_early_stopping(self, metrics: Dict[str, float], prev_best: Optional[float] = None) -> bool:
+    def _check_early_stopping(self, metrics: dict[str, float], prev_best: float | None = None) -> bool:
         metric_value = metrics.get(self.config.metric_for_best, metrics["eval_loss"])
         compare_against = prev_best if prev_best is not None else self.best_metric
         if self.config.greater_is_better:
@@ -1881,7 +1884,7 @@ class ExtractorTrainer:
 
         return self.patience_counter >= self.config.early_stopping_patience
 
-    def _log_metrics(self, metrics: Union[Dict, TrainingMetrics], prefix: str = ""):
+    def _log_metrics(self, metrics: dict | TrainingMetrics, prefix: str = ""):
         """Log metrics with safe handling of edge cases."""
         if isinstance(metrics, TrainingMetrics):
             metrics = metrics.to_dict()
@@ -1966,7 +1969,7 @@ class ExtractorTrainer:
 
                 first_lora_layer = next(iter(self.lora_layers.values()))
                 if not first_lora_layer.merged:
-                    num_merged = merge_lora_weights(self.model)
+                    merge_lora_weights(self.model)
                     lora_was_merged = True
 
             # Save the model (with merged weights if LoRA was used)
@@ -2085,7 +2088,7 @@ def train_gliner2(
         output_dir: str = "./output",
         eval_data: TrainDataInput = None,
         **config_kwargs,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Convenience function for training GLiNER2.
 

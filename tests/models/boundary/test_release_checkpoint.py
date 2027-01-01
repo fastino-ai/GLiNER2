@@ -8,7 +8,6 @@ import torch
 
 from gliner2 import AutoExtractor
 
-
 CHECKPOINT = "fastino/gliner2.5-multi-v1"
 TEXT = "Apple CEO Tim Cook announced iPhone 15 in Cupertino."
 ENTITY_TYPES = ["company", "person", "product", "location"]

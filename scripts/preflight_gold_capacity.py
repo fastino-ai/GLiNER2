@@ -7,9 +7,10 @@ import argparse
 import json
 import sys
 from collections import Counter
-from decimal import Decimal, ROUND_CEILING
+from collections.abc import Iterable, Sequence
+from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Sequence
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -30,7 +31,7 @@ def nearest_rank(values: Sequence[int], percentile: float) -> int:
     return ordered[min(rank - 1, len(ordered) - 1)]
 
 
-def build_capacity_report(rows: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
+def build_capacity_report(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
     """Build a deterministic report from collator-derived per-sample rows.
 
     Each row has ``gold_counts`` (one count per query), ``token_length``,
@@ -38,11 +39,11 @@ def build_capacity_report(rows: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
     ``pair_elements``. Keeping this core independent makes it directly usable
     by dataset-specific collator adapters.
     """
-    counts: List[int] = []
-    lengths: List[int] = []
-    queries: List[int] = []
-    pair_elements: List[int] = []
-    offenders: List[Dict[str, Any]] = []
+    counts: list[int] = []
+    lengths: list[int] = []
+    queries: list[int] = []
+    pair_elements: list[int] = []
+    offenders: list[dict[str, Any]] = []
     for index, row in enumerate(rows):
         row_counts = [int(value) for value in row.get("gold_counts", ())]
         counts.extend(row_counts)
@@ -96,7 +97,7 @@ def build_capacity_report(rows: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
-def _jsonl_rows(path: Path) -> Iterable[Dict[str, Any]]:
+def _jsonl_rows(path: Path) -> Iterable[dict[str, Any]]:
     """Read preflight rows from JSONL.
 
     Dataset adapters should emit the documented collator-derived row shape;
@@ -121,7 +122,7 @@ def _collator_rows(
     workers: int,
     batch_size: int,
     start_top_k: int,
-) -> Iterable[Dict[str, Any]]:
+) -> Iterable[dict[str, Any]]:
     """Stream a raw training JSONL through the production target collator."""
     from torch.utils.data import DataLoader
 

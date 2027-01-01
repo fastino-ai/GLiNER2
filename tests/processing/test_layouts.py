@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from gliner2.processing.layouts import build_query_layout, SpanAnnotation
+from gliner2.processing.layouts import SpanAnnotation, build_query_layout
 
 
 def test_span_annotation_requires_half_open():

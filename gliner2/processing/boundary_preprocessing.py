@@ -10,11 +10,13 @@ classifier). This ordering is deliberate so ``batch.targets`` aligns 1:1 with
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
+from collections.abc import Iterator, Mapping, Sequence
+from typing import Any
 
 import torch
 
 from gliner2.models.base import QueryLayout, QuerySpec
+from gliner2.processing.layouts import validate_target_graph
 from gliner2.processing.records import (
     RecordFieldSpec,
     RecordSpec,
@@ -28,14 +30,13 @@ from gliner2.processing.targets import (
     inclusive_tokens_to_boundary_pair,
     pad_target_graphs,
 )
-from gliner2.processing.layouts import validate_target_graph
 
 _EXTRACTIVE_MARKERS = ("[E]", "[C]", "[R]")
 
 
 def _dedupe_contained_spans(
-    pairs: Sequence[Tuple[int, int]],
-) -> List[Tuple[int, int]]:
+    pairs: Sequence[tuple[int, int]],
+) -> list[tuple[int, int]]:
     """Keep only the maximal spans among ``pairs``, dropping contained ones.
 
     ``pairs`` are half-open ``(start, end)`` token spans that all belong to one
@@ -74,8 +75,8 @@ def _unalignable_entity_error(
     *,
     field_name: str,
     sample_idx: int,
-    original_texts: Optional[Sequence[str]],
-    original_schemas: Optional[Sequence[Optional[Mapping[str, Any]]]],
+    original_texts: Sequence[str] | None,
+    original_schemas: Sequence[Mapping[str, Any] | None] | None,
 ) -> ValueError:
     """Build an actionable ``ValueError`` for an entity that failed to token-align.
 
@@ -163,9 +164,9 @@ def _iter_inclusive_spans(value: Any) -> Iterator[tuple[int, int]]:
 
 def _resolve_field_spans(
     raw_value: Any, text_length: int
-) -> List[Tuple[int, int]]:
+) -> list[tuple[int, int]]:
     """Half-open in-range spans from a structure-label field value."""
-    spans: List[Tuple[int, int]] = []
+    spans: list[tuple[int, int]] = []
     for (s, e_inc) in _iter_inclusive_spans(raw_value):
         if 0 <= s <= e_inc < text_length:
             spans.append(inclusive_tokens_to_boundary_pair(s, e_inc))
@@ -173,10 +174,10 @@ def _resolve_field_spans(
 
 
 def _apply_occurrence_policy(
-    spans: List[Tuple[int, int]],
+    spans: list[tuple[int, int]],
     policy: str,
     fspec: RecordFieldSpec,
-) -> List[Tuple[int, int]]:
+) -> list[tuple[int, int]]:
     if not spans:
         return spans
     if not fspec.cardinality.is_scalar:
@@ -203,7 +204,7 @@ def _build_record_field_target(
         _resolve_field_spans(raw, text_length), policy, fspec
     )
     if fspec.cardinality.is_scalar:
-        values: Tuple[Tuple[Tuple[int, int], ...], ...] = (
+        values: tuple[tuple[tuple[int, int], ...], ...] = (
             (tuple(spans),) if spans else ()
         )
     else:
@@ -215,8 +216,8 @@ def _build_sample_records(
     specs: Mapping[int, RecordSpec],
     sample_labels: Sequence[Any],
     text_length: int,
-) -> List[RecordTarget]:
-    records: List[RecordTarget] = []
+) -> list[RecordTarget]:
+    records: list[RecordTarget] = []
     for task_index, spec in specs.items():
         if task_index >= len(sample_labels):
             continue
@@ -255,7 +256,7 @@ def _pack_record_targets(
             [record for record in graph.records if record.task_index == task_index]
             for task_index in specs
         ]
-        for graph, specs in zip(graphs, record_specs)
+        for graph, specs in zip(graphs, record_specs, strict=True)
     ]
     max_records = max(
         (len(records) for sample in grouped for records in sample), default=0
@@ -293,10 +294,10 @@ def _pack_record_targets(
     anchor_fields = torch.full_like(modes, -1)
     group_mask = torch.zeros_like(modes, dtype=torch.bool)
     for batch_index, (sample_groups, specs) in enumerate(
-        zip(grouped, record_specs)
+        zip(grouped, record_specs, strict=True)
     ):
         for group_index, (records, spec) in enumerate(
-            zip(sample_groups, specs.values())
+            zip(sample_groups, specs.values(), strict=True)
         ):
             group_mask[batch_index, group_index] = True
             modes[batch_index, group_index] = {
@@ -356,7 +357,7 @@ def _pack_record_targets(
 
 def pack_record_routes(
     record_specs: Sequence[Mapping[int, RecordSpec]],
-) -> Optional[Tuple[torch.Tensor, ...]]:
+) -> tuple[torch.Tensor, ...] | None:
     """Pack record routing for batched inference."""
     max_groups = max((len(specs) for specs in record_specs), default=0)
     if max_groups == 0:
@@ -403,7 +404,7 @@ def pack_record_routes(
 
 def _pack_relation_routes(
     layouts: Sequence[QueryLayout],
-    relation_gold: Sequence[Sequence[Sequence[Tuple[int, int, int, int]]]],
+    relation_gold: Sequence[Sequence[Sequence[tuple[int, int, int, int]]]],
 ):
     """Pack relation type/query membership and gold edges on CPU."""
     max_relations = max((len(sample) for sample in relation_gold), default=0)
@@ -429,7 +430,7 @@ def _pack_relation_routes(
         len(layouts), max_relations, dtype=torch.bool
     )
     allow_self = torch.zeros_like(relation_valid)
-    for batch_index, (layout, sample_gold) in enumerate(zip(layouts, relation_gold)):
+    for batch_index, (layout, sample_gold) in enumerate(zip(layouts, relation_gold, strict=True)):
         grouped_queries: dict[int, list[int]] = {}
         for query in layout.queries:
             if query.task_type == "relations":
@@ -463,15 +464,15 @@ def build_boundary_batch_metadata(
     structure_labels: Sequence[Sequence[Any]],
     text_lengths: Sequence[int],
     is_training: bool,
-    max_gold_per_query: Optional[int],
-    record_metadata_list: Optional[Sequence[Optional[Mapping[str, Any]]]] = None,
-    field_dtypes_list: Optional[Sequence[Optional[Mapping[str, Any]]]] = None,
-    build_targets: Optional[bool] = None,
+    max_gold_per_query: int | None,
+    record_metadata_list: Sequence[Mapping[str, Any] | None] | None = None,
+    field_dtypes_list: Sequence[Mapping[str, Any] | None] | None = None,
+    build_targets: bool | None = None,
     on_capacity_exceeded: str = "raise",
     ignore_missing_entities: bool = False,
     dedupe_contained_entity_spans: bool = True,
-    original_texts: Optional[Sequence[str]] = None,
-    original_schemas: Optional[Sequence[Optional[Mapping[str, Any]]]] = None,
+    original_texts: Sequence[str] | None = None,
+    original_schemas: Sequence[Mapping[str, Any] | None] | None = None,
 ) -> tuple:
     """Build layouts, optional padded targets, and compiled record specs.
 
@@ -513,8 +514,8 @@ def build_boundary_batch_metadata(
         build_targets = is_training
     layouts = []
     graphs = []
-    record_specs_out: List[Dict[int, RecordSpec]] = []
-    relation_gold_out: List[List[List[Tuple[int, int, int, int]]]] = []
+    record_specs_out: list[dict[int, RecordSpec]] = []
+    relation_gold_out: list[list[list[tuple[int, int, int, int]]]] = []
 
     batch_size = len(schema_tokens_list)
     if not (
@@ -523,7 +524,7 @@ def build_boundary_batch_metadata(
         raise ValueError("boundary metadata batch fields have inconsistent lengths")
 
     for sample_idx, (sample_schemas, sample_types, sample_labels, text_length) in enumerate(
-        zip(schema_tokens_list, task_types, structure_labels, text_lengths)
+        zip(schema_tokens_list, task_types, structure_labels, text_lengths, strict=True)
     ):
         if not (len(sample_schemas) == len(sample_types) == len(sample_labels)):
             raise ValueError(
@@ -531,11 +532,11 @@ def build_boundary_batch_metadata(
             )
         queries: list[QuerySpec] = []
         mentions: list[MentionTarget] = []
-        sample_relation_gold: List[List[Tuple[int, int, int, int]]] = []
+        sample_relation_gold: list[list[tuple[int, int, int, int]]] = []
         query_id = 0
 
         for task_index, (schema_tokens, task_type, labels) in enumerate(
-            zip(sample_schemas, sample_types, sample_labels)
+            zip(sample_schemas, sample_types, sample_labels, strict=True)
         ):
             if task_type == "classifications":
                 continue  # not an extractive query; handled by the classifier
@@ -563,7 +564,7 @@ def build_boundary_batch_metadata(
                 query_id += 1
 
             if task_type == "relations":
-                gold_pairs: List[Tuple[int, int, int, int]] = []
+                gold_pairs: list[tuple[int, int, int, int]] = []
                 if build_targets and labels and labels[0] != 0 and len(fields) >= 2:
                     for instance in labels[1]:
                         if len(instance) < 2:
@@ -587,7 +588,7 @@ def build_boundary_batch_metadata(
             # query in this sample -- a phantom short match can come from a
             # different instance than the longer match that actually explains
             # it, not only from a list-valued field within one instance.
-            entity_pairs: Dict[int, List[Tuple[int, int]]] = {}
+            entity_pairs: dict[int, list[tuple[int, int]]] = {}
             for instance in instances:
                 for field_index, positions in enumerate(instance):
                     if field_index >= len(field_query_ids):

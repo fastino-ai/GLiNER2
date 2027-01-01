@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from benchmarks.multitask.adapters import (
     Example,
     LoadedSplit,
@@ -19,6 +18,7 @@ from benchmarks.multitask.adapters import (
     _translations_by_language,
 )
 from benchmarks.multitask.catalog import DATASETS, MODELS, DatasetSpec
+from benchmarks.multitask.finetune import training_config
 from benchmarks.multitask.inference import (
     classification_schema,
     model_capabilities,
@@ -27,9 +27,7 @@ from benchmarks.multitask.inference import (
     parse_relations,
     supports_task,
 )
-from benchmarks.multitask.finetune import training_config
 from benchmarks.multitask.io import shard_complete, shard_path, write_json_atomic
-from benchmarks.multitask.run import _adaptive_batch_size, _run_batched
 from benchmarks.multitask.metrics import (
     classification_scores,
     filter_by_threshold,
@@ -51,6 +49,7 @@ from benchmarks.multitask.normalize import (
     token_span_to_char,
     tokens_to_text,
 )
+from benchmarks.multitask.run import _adaptive_batch_size, _run_batched
 from benchmarks.multitask.sampling import cap_examples
 from benchmarks.multitask.train_corpus import (
     to_training_example,

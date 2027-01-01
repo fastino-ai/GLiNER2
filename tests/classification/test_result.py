@@ -3,15 +3,13 @@ uses declaration order. No torch.
 """
 from __future__ import annotations
 
-import math
-
 import pytest
 
 from gliner2.classification.candidates import LocalAssignment
 from gliner2.classification.compiler import compile_schema
 from gliner2.classification.decoding.base import Solution
 from gliner2.classification.errors import SchemaError
-from gliner2.classification.result import ClassificationResult, ResultBuilder, Violation
+from gliner2.classification.result import ResultBuilder, Violation
 from gliner2.classification.schema import ClassificationSchema
 from gliner2.classification.scoring import ClassificationScores
 from gliner2.joint_ie.result import _geometric_mean
@@ -44,7 +42,7 @@ def test_result_and_maps_are_immutable():
         result.tasks["s"] = None
     with pytest.raises(TypeError):
         result["s"].probabilities["pos"] = 0.0
-    with pytest.raises(Exception):
+    with pytest.raises(AttributeError):
         result.feasible = False
 
 

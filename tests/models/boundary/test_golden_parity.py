@@ -5,7 +5,6 @@ from pathlib import Path
 import torch
 from safetensors.torch import load_file, save_file
 
-
 GOLDEN = Path(__file__).parent / "_golden" / "boundary_head.safetensors"
 
 

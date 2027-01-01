@@ -2,28 +2,25 @@
 
 from __future__ import annotations
 
-from typing import List, Tuple
-
 import pytest
-import torch
 
-from gliner2.processor import WhitespaceTokenSplitter
 from gliner2.processing.targets import (
     MentionTarget,
-    TargetGraph,
-    TargetCapacityError,
-    char_span_to_word_boundaries,
-    word_boundaries_to_char_span,
-    inclusive_tokens_to_boundary_pair,
-    build_boundary_targets,
-    pad_target_graphs,
-    apply_truncation_policy,
-    normalize_surface_occurrences,
     SurfaceSpan,
+    TargetCapacityError,
+    TargetGraph,
+    apply_truncation_policy,
+    build_boundary_targets,
+    char_span_to_word_boundaries,
+    inclusive_tokens_to_boundary_pair,
+    normalize_surface_occurrences,
+    pad_target_graphs,
+    word_boundaries_to_char_span,
 )
+from gliner2.processor import WhitespaceTokenSplitter
 
 
-def _word_offsets(text: str) -> Tuple[List[int], List[int], List[str]]:
+def _word_offsets(text: str) -> tuple[list[int], list[int], list[str]]:
     splitter = WhitespaceTokenSplitter()
     starts, ends, toks = [], [], []
     for tok, s, e in splitter(text, lower=False):

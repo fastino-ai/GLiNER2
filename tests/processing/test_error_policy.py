@@ -18,7 +18,7 @@ _GOOD = ("hello world", {"entities": {"company": "companies"}})
 
 def test_training_collator_raises_on_invalid_annotation(tiny_tokenizer):
     proc = _processor(tiny_tokenizer)
-    with pytest.raises(Exception):
+    with pytest.raises(KeyError):
         proc.collate_fn_train([_BAD], error_policy="raise")
 
 

@@ -8,10 +8,10 @@ all use the same explicit semantics.
 from __future__ import annotations
 
 import bisect
-from typing import Callable, List, Optional, Sequence, TypeVar
+from collections.abc import Callable, Sequence
+from typing import TypeVar
 
 from gliner2._native import FAST_CORE
-
 
 T = TypeVar("T")
 
@@ -31,9 +31,9 @@ _ALIASES = {
 
 
 def normalize_overlap_policy(
-    policy: Optional[str],
+    policy: str | None,
     *,
-    default: Optional[str] = None,
+    default: str | None = None,
 ) -> str:
     """Return a canonical overlap policy.
 
@@ -57,13 +57,13 @@ def normalize_overlap_policy(
 
 def resolve_overlaps(
     items: Sequence[T],
-    policy: Optional[str],
+    policy: str | None,
     *,
     score: Callable[[T], float],
     start: Callable[[T], int],
     end: Callable[[T], int],
-    default: Optional[str] = None,
-) -> List[T]:
+    default: str | None = None,
+) -> list[T]:
     """Resolve half-open spans with deterministic, shared semantics.
 
     Policies are applied after exact-boundary duplicates are collapsed to their
@@ -171,11 +171,11 @@ def resolve_overlaps(
     )
     ends = [int(end(item)) for _, item in by_end]
     # Each node is (total_score, count, by_end_idx, prev_node_idx).
-    nodes: List[tuple[float, int, int, int]] = [(0.0, 0, -1, -1)]
-    best: List[int] = [0]
+    nodes: list[tuple[float, int, int, int]] = [(0.0, 0, -1, -1)]
+    best: list[int] = [0]
 
-    def _collect_selection(node_idx: int, extra_idx: int = -1) -> List[int]:
-        out: List[int] = []
+    def _collect_selection(node_idx: int, extra_idx: int = -1) -> list[int]:
+        out: list[int] = []
         if extra_idx >= 0:
             out.append(extra_idx)
         cur = node_idx

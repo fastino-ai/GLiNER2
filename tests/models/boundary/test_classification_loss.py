@@ -10,7 +10,6 @@ import torch
 from gliner2.training import ExtractorCollator
 from tests.fixtures.tiny_boundary_checkpoint import build_tiny_boundary_model
 
-
 CLS_EXAMPLE = (
     "apple released iphone .",
     {"classifications": [{"task": "sentiment", "labels": ["positive", "negative"], "true_label": ["positive"]}]},

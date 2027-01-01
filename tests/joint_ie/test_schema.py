@@ -1,5 +1,6 @@
 import dataclasses
 import json
+
 import pytest
 
 from gliner2.joint_ie import JointSchema, compile_schema
@@ -76,6 +77,6 @@ def test_compiled_relation_description_reaches_processor(tiny_tokenizer, descrip
         "John works at Apple.", compile_schema(schema).build()
     )
 
-    prompts = [tokens[2] for tokens, task in zip(record.schema_tokens_list, record.task_types)
+    prompts = [tokens[2] for tokens, task in zip(record.schema_tokens_list, record.task_types, strict=True)
                if task == "relations"]
     assert prompts == [expected, "owns"]

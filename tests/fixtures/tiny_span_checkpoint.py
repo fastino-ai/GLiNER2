@@ -23,8 +23,8 @@ def build_tiny_span_model(seed: int = 13, max_width: int = 8):
     Returns:
         A ``GLiNER2`` instance on CPU in eval mode.
     """
-    from gliner2.inference.engine import GLiNER2
     from gliner2 import ExtractorConfig
+    from gliner2.inference.engine import GLiNER2
 
     tokenizer = build_tiny_tokenizer()
     encoder_config = build_tiny_encoder_config(vocab_size=len(tokenizer))

@@ -16,7 +16,6 @@ from tests.fixtures.tiny_boundary_checkpoint import (
     save_tiny_boundary_checkpoint,
 )
 
-
 ENTITY_SAMPLE = (
     "apple released iphone .",
     {"entities": {"company": ["apple"], "product": ["iphone"]}},
