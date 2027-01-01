@@ -1349,7 +1349,7 @@ class TrainingDataset:
         seed : int, default=42
             Random seed for shuffling.
         on_error : {"raise", "skip"}, default="raise"
-            Whether malformed or unparseable non-empty JSONL rows raise
+            Whether malformed or unparsable non-empty JSONL rows raise
             immediately or are skipped. Skipped rows are recorded in the
             returned dataset's ``skipped_lines`` attribute.
 
