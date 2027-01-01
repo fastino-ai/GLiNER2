@@ -70,6 +70,7 @@ test = [
 ]
 dev = [
     "build>=1,<2",
+    "codespell>=2.3,<3",
     "mypy>=1.10,<3",
     "numpy>=1.24,<3",
     "packaging>=24.2,<27",
@@ -120,6 +121,11 @@ include = [
 
 [tool.ruff.lint]
 select = ["B", "E4", "E7", "E9", "F", "I", "UP"]
+
+[tool.codespell]
+skip = ".git,*.json,*.svg,*.png,*.jpg,*.pt,*.safetensors"
+# `te` is used across boundary/relation code for token-end / tail-end alongside `ts`.
+ignore-words-list = "te"
 
 [tool.mypy]
 python_version = "3.10"
