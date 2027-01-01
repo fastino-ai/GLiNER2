@@ -18,7 +18,6 @@ from gliner2.processing.targets import MentionTarget, TargetGraph, pad_target_gr
 from gliner2.training.trainer import ExtractorTrainer, TrainingConfig
 from scripts.preflight_gold_capacity import build_capacity_report
 
-
 ROOT = Path(__file__).resolve().parents[3]
 
 

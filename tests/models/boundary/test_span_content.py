@@ -20,7 +20,7 @@ def test_prefix_pooling_matches_naive_mean():
     expected_rows = []
     for bi in range(2):
         row = []
-        for start, end in zip(starts[bi, 0], ends[bi, 0]):
+        for start, end in zip(starts[bi, 0], ends[bi, 0], strict=True):
             row.append(values[bi, int(start):int(end)].float().mean(0))
         expected_rows.append(torch.stack(row))
     expected = pooler.layer_norm(torch.stack(expected_rows)).unsqueeze(1)

@@ -8,8 +8,7 @@ is architecture-independent.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import List, Sequence, Tuple
+from dataclasses import dataclass
 
 import torch
 
@@ -55,7 +54,7 @@ class CandidateSet:
     def __len__(self) -> int:
         return int(self.starts.shape[0])
 
-    def to(self, device) -> "CandidateSet":
+    def to(self, device) -> CandidateSet:
         return CandidateSet(
             query_ids=self.query_ids.to(device),
             starts=self.starts.to(device),
@@ -63,7 +62,7 @@ class CandidateSet:
             logits=self.logits.to(device),
         )
 
-    def for_query(self, query_id: int) -> List[Tuple[int, int, float]]:
+    def for_query(self, query_id: int) -> list[tuple[int, int, float]]:
         """Return ``(start, end, logit)`` triples for one query, in stored order."""
         mask = self.query_ids == query_id
         idx = torch.nonzero(mask, as_tuple=False).flatten().tolist()

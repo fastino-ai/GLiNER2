@@ -17,7 +17,8 @@ Stable ranking (guarantees deterministic ties):
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from gliner2._native import FAST_CORE
 from gliner2.inference.overlap import resolve_overlaps
@@ -37,7 +38,7 @@ def token_boundaries_to_character_offsets(
     end: int,
     start_mappings: Sequence[int],
     end_mappings: Sequence[int],
-) -> Tuple[int, int]:
+) -> tuple[int, int]:
     """Exact half-open token→character conversion.
 
     ``char_start = start_mappings[start]``; ``char_end = end_mappings[end - 1]``.
@@ -62,7 +63,7 @@ def stable_candidate_sort_key(
 def apply_overlap_policy(
     candidates: Sequence[ScoredSpanCandidate],
     policy: str,
-) -> List[ScoredSpanCandidate]:
+) -> list[ScoredSpanCandidate]:
     """Resolve overlaps deterministically within a single query."""
     return resolve_overlaps(
         candidates,
@@ -75,14 +76,14 @@ def apply_overlap_policy(
 
 def decode_candidate_set(
     candidates: CandidateSet,
-    query_layout: Optional[QueryLayout],
+    query_layout: QueryLayout | None,
     *,
     thresholds: Mapping[int, float],
     overlap_policy: str,
     default_threshold: float = 0.5,
-) -> List[ScoredSpanCandidate]:
+) -> list[ScoredSpanCandidate]:
     """Threshold, overlap-resolve (per query), and rank candidates."""
-    by_query: Dict[int, List[ScoredSpanCandidate]] = {}
+    by_query: dict[int, list[ScoredSpanCandidate]] = {}
     for i in range(len(candidates)):
         qid = int(candidates.query_ids[i])
         logit = float(candidates.logits[i])
@@ -99,8 +100,8 @@ def decode_candidate_set(
         )
         by_query.setdefault(qid, []).append(cand)
 
-    resolved: List[ScoredSpanCandidate] = []
-    for qid, cands in by_query.items():
+    resolved: list[ScoredSpanCandidate] = []
+    for cands in by_query.values():
         resolved.extend(apply_overlap_policy(cands, overlap_policy))
 
     def query_name(qid: int) -> str:
@@ -118,19 +119,19 @@ def decode_candidate_set(
 def format_candidate(
     candidate: ScoredSpanCandidate,
     text: str,
-    query: Optional[QuerySpec],
-    start_mappings: Optional[Sequence[int]] = None,
-    end_mappings: Optional[Sequence[int]] = None,
+    query: QuerySpec | None,
+    start_mappings: Sequence[int] | None = None,
+    end_mappings: Sequence[int] | None = None,
     *,
     include_confidence: bool = False,
     include_spans: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Format a single candidate into a result dict.
 
     When character mappings are provided the surface is sliced exactly as
     ``text[char_start:char_end]``; otherwise ``text`` is returned verbatim.
     """
-    result: Dict[str, Any] = {}
+    result: dict[str, Any] = {}
     if query is not None:
         result["label"] = query.task_name
 
@@ -167,7 +168,7 @@ __all__ = [
 
 # --- final span selection ---
 
-RawSpan = Tuple[str, float, int, int]
+RawSpan = tuple[str, float, int, int]
 
 
 def finalize_spans(
@@ -176,8 +177,8 @@ def finalize_spans(
     dtype: str = "list",
     gate_open: bool = True,
     suppress: bool = True,
-    overlap_policy: Optional[str] = None,
-) -> List[RawSpan]:
+    overlap_policy: str | None = None,
+) -> list[RawSpan]:
     """Decode thresholded entity spans using the production contract."""
     if not gate_open:
         return []

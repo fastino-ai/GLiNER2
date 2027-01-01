@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import torch
 import pytest
+import torch
 
-from gliner2.configuration import BoundaryHeadSettings, validate_boundary_head
 import gliner2.models.boundary.model as boundary_model_module
+from gliner2.configuration import BoundaryHeadSettings, validate_boundary_head
 from gliner2.models.boundary.losses import (
     build_candidate_labels,
     candidate_pair_loss,

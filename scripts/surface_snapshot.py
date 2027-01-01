@@ -7,16 +7,16 @@ import ast
 import json
 import os
 import sys
-from typing import Any, Dict, Optional, Union
+from typing import Any
 
 
-def _annotation(node: ast.arg) -> Optional[str]:
+def _annotation(node: ast.arg) -> str | None:
     return ast.unparse(node.annotation) if node.annotation else None
 
 
 def _signature(
-    node: Union[ast.FunctionDef, ast.AsyncFunctionDef],
-) -> Dict[str, Any]:
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> dict[str, Any]:
     args = node.args
     return {
         "posonly": [(arg.arg, _annotation(arg)) for arg in args.posonlyargs],
@@ -48,10 +48,10 @@ def _dunder_all(tree: ast.Module):
     return None
 
 
-def snapshot_module(path: str, module: str) -> Dict[str, Any]:
+def snapshot_module(path: str, module: str) -> dict[str, Any]:
     with open(path, encoding="utf-8") as handle:
         tree = ast.parse(handle.read(), filename=path)
-    out: Dict[str, Any] = {
+    out: dict[str, Any] = {
         "module": module,
         "__all__": _dunder_all(tree),
         "classes": {},
@@ -113,7 +113,7 @@ def snapshot_module(path: str, module: str) -> Dict[str, Any]:
     return out
 
 
-def snapshot(root: str) -> Dict[str, Any]:
+def snapshot(root: str) -> dict[str, Any]:
     root = root.rstrip("/")
     package = os.path.basename(root)
     modules = {}
@@ -134,7 +134,7 @@ def snapshot(root: str) -> Dict[str, Any]:
     return {"root": package, "module_count": len(modules), "modules": modules}
 
 
-def _flatten(data: Dict[str, Any]) -> Dict[str, Any]:
+def _flatten(data: dict[str, Any]) -> dict[str, Any]:
     flat = {}
     for module, details in data["modules"].items():
         if details["__all__"] not in (None, "<non-literal>"):
@@ -177,8 +177,8 @@ def _tail(key: str) -> str:
 
 
 def compare(
-    before: Dict[str, Any],
-    after: Dict[str, Any],
+    before: dict[str, Any],
+    after: dict[str, Any],
     strict: bool,
 ) -> int:
     old, new = _flatten(before), _flatten(after)

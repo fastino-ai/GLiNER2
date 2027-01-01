@@ -9,8 +9,9 @@ standard save/load contract and ``return_unused_kwargs`` behavior are intact.
 from __future__ import annotations
 
 import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 try:  # Literal is stdlib on 3.8+
     from typing import Literal
@@ -667,7 +668,7 @@ def migrate_config_dict(values: Mapping[str, Any]) -> dict:
     return migrated
 
 
-def architecture_from_config(config: "ExtractorConfig") -> ArchitectureName:
+def architecture_from_config(config: ExtractorConfig) -> ArchitectureName:
     """Resolve the architecture from a config object (default ``"span"``)."""
     return normalize_architecture(getattr(config, "architecture", None) or "span")
 

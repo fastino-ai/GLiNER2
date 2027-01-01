@@ -63,7 +63,7 @@ class FakeClsProcessor:
 
     def collate_fn_inference(self, rows, max_len=None, architecture="span"):
         self.calls += 1
-        texts, schemas = zip(*rows)
+        texts, schemas = zip(*rows, strict=True)
         return FakeClsBatch(list(texts), list(schemas), self.tasks)
 
     def extract_embeddings_from_batch(self, encoded, input_ids, batch):
@@ -75,7 +75,7 @@ class FakeClsProcessor:
             per_task = []
             for name, labels in self.tasks:
                 rows = [torch.zeros(4)]                              # [P]
-                rows += [torch.full((4,), self.logits[name][l]) for l in labels]
+                rows += [torch.full((4,), self.logits[name][lbl]) for lbl in labels]
                 per_task.append(rows)
             schema.append(per_task)
         return token, schema

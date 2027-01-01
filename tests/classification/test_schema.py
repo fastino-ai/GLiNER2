@@ -41,9 +41,9 @@ def _basic():
 
 def test_specs_are_frozen():
     spec = TaskSpec("t", (LabelSpec("a"), LabelSpec("b")))
-    with pytest.raises(Exception):
+    with pytest.raises(AttributeError):
         spec.name = "x"
-    with pytest.raises(Exception):
+    with pytest.raises(AttributeError):
         LabelSpec("a").name = "z"
 
 

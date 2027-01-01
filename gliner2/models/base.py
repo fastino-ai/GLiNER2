@@ -13,10 +13,9 @@ import importlib.util
 import logging
 import os
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Optional, Tuple
-from dataclasses import dataclass, field
-from typing import Optional, Sequence, Tuple
+from typing import Any
 
 import torch
 import torch.nn as nn
@@ -71,16 +70,16 @@ class QuerySpec:
     task_name: str
     role_index: int = 0
     role_name: str = ""
-    field_path: Tuple[str, ...] = ()
+    field_path: tuple[str, ...] = ()
     extractive: bool = True
 
 
 @dataclass(frozen=True)
 class QueryLayout:
     """Ordered queries for a single sample, with fast id lookup."""
-    queries: Tuple[QuerySpec, ...]
-    classification_query_ids: Tuple[int, ...] = ()
-    extractive_query_ids: Tuple[int, ...] = ()
+    queries: tuple[QuerySpec, ...]
+    classification_query_ids: tuple[int, ...] = ()
+    extractive_query_ids: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         # Derive id groupings if not provided.
@@ -118,10 +117,10 @@ class EncodedBatch:
     text_lengths: torch.LongTensor       # [B]
     query_states: torch.Tensor           # [B, Q, H]
     query_mask: torch.BoolTensor         # [B, Q]
-    query_layouts: Tuple[QueryLayout, ...]
-    classification_states: Optional[torch.Tensor] = None
+    query_layouts: tuple[QueryLayout, ...]
+    classification_states: torch.Tensor | None = None
 
-    def to(self, device) -> "EncodedBatch":
+    def to(self, device) -> EncodedBatch:
         return EncodedBatch(
             text_states=self.text_states.to(device),
             text_mask=self.text_mask.to(device),
@@ -209,11 +208,11 @@ class BaseExtractorModel(PreTrainedModel):
 
     @staticmethod
     def _disentangled_flash_packing_layout(
-        attention_mask: Optional[torch.Tensor],
+        attention_mask: torch.Tensor | None,
         packed: bool | str,
         min_padding: float,
         min_work: int = 0,
-    ) -> Optional[Tuple[torch.Tensor, Tuple[int, ...]]]:
+    ) -> tuple[torch.Tensor, tuple[int, ...]] | None:
         """Return ``(mask, lengths)`` to run the batch packed, else ``None``."""
         forced = packed is True
 
@@ -253,7 +252,7 @@ class BaseExtractorModel(PreTrainedModel):
         packed_min_padding: float | None = None,
         packed_min_work: int | None = None,
         tuning: Any = None,
-    ) -> "BaseExtractorModel":
+    ) -> BaseExtractorModel:
         """Enable DisentangledFlash for DeBERTa-v2/v3 attention.
 
         Move the model to its final device and dtype first. For training, call
@@ -574,9 +573,9 @@ class BaseExtractorModel(PreTrainedModel):
     @staticmethod
     def _load_encoder(
         model_name: str,
-        encoder_config: Optional[PretrainedConfig] = None,
-        attn_implementation: Optional[str] = "sdpa",
-        use_flashdeberta: Optional[bool] = None,
+        encoder_config: PretrainedConfig | None = None,
+        attn_implementation: str | None = "sdpa",
+        use_flashdeberta: bool | None = None,
         trust_remote_code: bool = False,
     ) -> nn.Module:
         """Load a shared optimized encoder with a safe eager fallback.
@@ -616,7 +615,7 @@ class BaseExtractorModel(PreTrainedModel):
                     stacklevel=2,
                 )
 
-        def load(implementation: Optional[str]) -> nn.Module:
+        def load(implementation: str | None) -> nn.Module:
             kwargs = {"trust_remote_code": trust_remote_code}
             if implementation:
                 kwargs["attn_implementation"] = implementation
@@ -663,7 +662,7 @@ class BaseExtractorModel(PreTrainedModel):
     def encode_tokens(
         self,
         batch,
-        hidden_states: Optional[Sequence[torch.Tensor]] = None,
+        hidden_states: Sequence[torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """Return padded ``[B, L, H]`` token states for a collated batch.
 
@@ -699,7 +698,7 @@ class BaseExtractorModel(PreTrainedModel):
             dtype=next(self.parameters()).dtype,
         )
 
-    def task_module_names(self) -> Tuple[str, ...]:
+    def task_module_names(self) -> tuple[str, ...]:
         raise NotImplementedError
 
     def save_pretrained(self, *args, **kwargs):

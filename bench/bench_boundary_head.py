@@ -19,7 +19,6 @@ from gliner2.configuration import BoundaryHeadSettings
 from gliner2.models.boundary.model import BoundaryHead
 from gliner2.utils.sync_probe import count_cuda_syncs
 
-
 DTYPES = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}
 
 

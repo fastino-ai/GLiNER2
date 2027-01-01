@@ -17,7 +17,6 @@ from gliner2.classification.constraints import DictAssignment, Iff
 from gliner2.classification.errors import SchemaError
 from gliner2.classification.schema import ClassificationSchema
 
-
 # ---- real-processor fixture -------------------------------------------
 
 
@@ -62,7 +61,7 @@ def test_compiled_schema_survives_real_processor(processor):
     assert "dummy" not in flat
 
     # (c) the encoded [L] names equal label_names, in order, per task
-    for task_tokens, spec in zip(batch.schema_tokens_list[0], schema.task_specs):
+    for task_tokens, spec in zip(batch.schema_tokens_list[0], schema.task_specs, strict=True):
         assert _l_names(task_tokens) == list(spec.label_names)
 
 
@@ -149,7 +148,7 @@ def test_compiled_schema_collates_with_targets_once_gold_is_attached(processor):
     batch = processor.collate_fn_inference(
         [("hello", model)], error_policy="raise", build_targets=True
     )
-    for task_labels, entry in zip(batch.structure_labels[0], model["classifications"]):
+    for task_labels, entry in zip(batch.structure_labels[0], model["classifications"], strict=True):
         expected = [1 if name in entry["true_label"] else 0 for name in entry["labels"]]
         assert task_labels == expected
         assert sum(task_labels) == 1

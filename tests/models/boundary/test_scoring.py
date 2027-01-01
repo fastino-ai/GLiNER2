@@ -35,18 +35,18 @@ def test_continuous_length_features_no_max_lookup():
     assert torch.isfinite(feats).all()
 
 
-def _pipeline(l=8, b=1, q=2, d=8, seed=0):
+def _pipeline(seq_len=8, b=1, q=2, d=8, seed=0):
     torch.manual_seed(seed)
     settings = ProposalSettings(
         start_top_k=4, end_top_k=4, ends_per_start=3, starts_per_end=3,
         candidate_budget=8, training_candidate_budget=12, max_gold_per_query=6,
         end_block_size=4, bidirectional=True,
     )
-    boundary_states = torch.randn(b, l + 1, d, requires_grad=True)
+    boundary_states = torch.randn(b, seq_len + 1, d, requires_grad=True)
     query_states = torch.randn(b, q, d, requires_grad=True)
-    text_states = torch.randn(b, l, d, requires_grad=True)
-    boundary_mask = torch.ones(b, l + 1, dtype=torch.bool)
-    text_mask = torch.ones(b, l, dtype=torch.bool)
+    text_states = torch.randn(b, seq_len, d, requires_grad=True)
+    boundary_mask = torch.ones(b, seq_len + 1, dtype=torch.bool)
+    text_mask = torch.ones(b, seq_len, dtype=torch.bool)
     query_mask = torch.ones(b, q, dtype=torch.bool)
 
     head = BoundaryQueryHead(hidden_size=d, boundary_dim=d, query_dim=d)

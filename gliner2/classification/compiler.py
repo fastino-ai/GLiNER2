@@ -14,11 +14,10 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import Any
 
-from .constraints import AnyOtherSelected, Constraint, DictAssignment, IsDefault, Iff, Not
+from .constraints import AnyOtherSelected, DictAssignment, Iff, IsDefault, Not
 from .errors import SchemaError
-from .schema import ClassificationSchema, TaskSpec, _RESERVED
+from .schema import _RESERVED, ClassificationSchema, TaskSpec
 
 _MODEL_KEYS = (
     "json_structures",
@@ -62,7 +61,7 @@ def _classification_entry(spec: TaskSpec) -> dict:
     }
     if spec.instruction:
         entry["prompt"] = spec.instruction
-    descs = {l.name: l.description for l in spec.labels if l.description}
+    descs = {lbl.name: lbl.description for lbl in spec.labels if lbl.description}
     if descs:
         entry["label_descriptions"] = descs
     if spec.examples:

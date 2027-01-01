@@ -81,10 +81,10 @@ def test_document_candidate_pool_bmm_matches_dense_gather():
 
 def test_shared_explicit_spans_direct_matches_pool_builder():
     torch.manual_seed(7)
-    b, l, h, q = 2, 12, 32, 3
+    b, seq_len, h, q = 2, 12, 32, 3
     head = _make_shared_head(hidden=h, pool_size=32, enable_span_content=True)
-    text_states = torch.randn(b, l, h)
-    text_mask = torch.ones(b, l, dtype=torch.bool)
+    text_states = torch.randn(b, seq_len, h)
+    text_mask = torch.ones(b, seq_len, dtype=torch.bool)
     text_mask[1, 9:] = False
     query_states = torch.randn(b, q, h)
     query_mask = torch.ones(b, q, dtype=torch.bool)
@@ -215,10 +215,10 @@ def test_need_candidate_states_false_skips_candidate_encoder():
 
 def test_intermediates_reuse_matches_fresh_explicit_scoring():
     torch.manual_seed(3)
-    b, l, h, q = 2, 10, 24, 3
+    b, seq_len, h, q = 2, 10, 24, 3
     head = _make_shared_head(hidden=h, boundary_dim=16, pair_dim=16)
-    text_states = torch.randn(b, l, h)
-    text_mask = torch.ones(b, l, dtype=torch.bool)
+    text_states = torch.randn(b, seq_len, h)
+    text_mask = torch.ones(b, seq_len, dtype=torch.bool)
     query_states = torch.randn(b, q, h)
     query_mask = torch.ones(b, q, dtype=torch.bool)
 
@@ -329,11 +329,11 @@ def test_batched_choice_and_attribute_extraction_parity():
     )
 
     assert len(batched_struct) == len(ref_struct) == 3
-    for got, exp in zip(batched_struct, ref_struct):
+    for got, exp in zip(batched_struct, ref_struct, strict=True):
         assert got.keys() == exp.keys()
         for k in got:
             assert len(got[k]) == len(exp[k])
-            for g_inst, e_inst in zip(got[k], exp[k]):
+            for g_inst, e_inst in zip(got[k], exp[k], strict=True):
                 for field in g_inst:
                     if isinstance(g_inst[field], dict) and "confidence" in g_inst[field]:
                         assert g_inst[field]["text"] == e_inst[field]["text"]
@@ -344,14 +344,14 @@ def test_batched_choice_and_attribute_extraction_parity():
                         assert g_inst[field] == e_inst[field]
 
     assert len(batched_attr) == len(ref_attr) == 3
-    for got, exp in zip(batched_attr, ref_attr):
+    for got, exp in zip(batched_attr, ref_attr, strict=True):
         assert got.keys() == exp.keys()
         g_ent = got.get("entities", {})
         e_ent = exp.get("entities", {})
         assert g_ent.keys() == e_ent.keys()
         for label in g_ent:
             assert len(g_ent[label]) == len(e_ent[label])
-            for gi, ei in zip(g_ent[label], e_ent[label]):
+            for gi, ei in zip(g_ent[label], e_ent[label], strict=True):
                 assert gi["text"] == ei["text"]
                 assert gi["confidence"] == pytest.approx(ei["confidence"], abs=1e-4)
                 if "sentiment" in gi:

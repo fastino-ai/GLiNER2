@@ -1,6 +1,12 @@
 from gliner2.joint_ie import (
-    AcyclicRelation, EntityOverlapPolicy, InverseRelation, MaxRelationsPerHead,
-    NoSelfLoops, SymmetricRelation, TypedEndpoints, UniqueRelationPair,
+    AcyclicRelation,
+    EntityOverlapPolicy,
+    InverseRelation,
+    MaxRelationsPerHead,
+    NoSelfLoops,
+    SymmetricRelation,
+    TypedEndpoints,
+    UniqueRelationPair,
     UniqueRelationSlot,
 )
 

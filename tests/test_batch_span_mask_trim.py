@@ -19,7 +19,7 @@ import torch
 
 from gliner2 import GLiNER2
 from gliner2.training.data import InputExample
-from gliner2.training.trainer import TrainingConfig, GLiNER2Trainer
+from gliner2.training.trainer import GLiNER2Trainer, TrainingConfig
 
 
 @pytest.fixture(scope="module")
@@ -45,13 +45,13 @@ class TestSpanMaskTrim:
         # Variable lengths to trigger different padding amounts
         lengths = [3, 12, 7, 1]
         embs_list = [
-            torch.randn(l, model.hidden_size, device=device) for l in lengths
+            torch.randn(seq_len, model.hidden_size, device=device) for seq_len in lengths
         ]
 
         results = model.compute_span_rep_batched(embs_list)
 
         assert len(results) == len(lengths)
-        for i, (result, tl) in enumerate(zip(results, lengths)):
+        for i, (result, tl) in enumerate(zip(results, lengths, strict=True)):
             expected_spans = tl * max_width
             span_rep = result["span_rep"]
             span_mask = result["span_mask"]
@@ -80,7 +80,7 @@ class TestSpanMaskTrim:
 
         lengths = [5, 15, 2]
         embs_list = [
-            torch.randn(l, model.hidden_size, device=device) for l in lengths
+            torch.randn(seq_len, model.hidden_size, device=device) for seq_len in lengths
         ]
 
         batched_results = model.compute_span_rep_batched(embs_list)
@@ -114,7 +114,7 @@ class TestSpanMaskTrim:
 
         results = model.compute_span_rep_batched(embs_list)
 
-        for i, result in enumerate(results):
+        for result in results:
             expected_spans = length * max_width
             assert result["span_mask"].shape[1] == expected_spans
             assert result["spans_idx"].shape[1] == expected_spans

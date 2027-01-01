@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional, Sequence, Tuple
+from collections.abc import Sequence
 
 import torch
 
@@ -10,7 +10,7 @@ import torch
 def safe_query_ids(
     query_ids: torch.LongTensor,
     *query_counts: int,
-) -> Tuple[torch.LongTensor, torch.BoolTensor]:
+) -> tuple[torch.LongTensor, torch.BoolTensor]:
     """Clamp query IDs to dimensions shared by every indexed query tensor."""
     if not query_counts or min(query_counts) <= 0:
         valid = torch.zeros_like(query_ids, dtype=torch.bool)
@@ -23,7 +23,7 @@ def safe_query_ids(
 def safe_relation_indices(
     relation_indices: torch.LongTensor,
     relation_count: int,
-) -> Tuple[torch.LongTensor, torch.BoolTensor]:
+) -> tuple[torch.LongTensor, torch.BoolTensor]:
     """Return gather-safe relation indices and their original validity mask."""
     if relation_count <= 0:
         return (
@@ -38,8 +38,8 @@ def filter_match_indices(
     indices: Sequence[torch.LongTensor],
     shape: Sequence[int],
     *,
-    instance_mask: Optional[torch.BoolTensor] = None,
-) -> Tuple[torch.LongTensor, ...]:
+    instance_mask: torch.BoolTensor | None = None,
+) -> tuple[torch.LongTensor, ...]:
     """Drop unsafe advanced-index tuples before a CUDA indexing kernel.
 
     ``indices`` and ``shape`` describe an N-dimensional advanced index.  When
@@ -57,7 +57,7 @@ def filter_match_indices(
         raise ValueError("advanced-index tensors must have equal lengths")
 
     valid = torch.ones_like(indices[0], dtype=torch.bool)
-    for index, size in zip(indices, shape):
+    for index, size in zip(indices, shape, strict=True):
         valid &= (index >= 0) & (index < int(size))
 
     if instance_mask is not None and valid.any():
@@ -65,11 +65,11 @@ def filter_match_indices(
             raise ValueError("instance_mask requires at least three index axes")
         if any(int(size) <= 0 for size in instance_mask.shape):
             return tuple(index[:0] for index in indices)
-        for index, size in zip(indices[:3], instance_mask.shape):
+        for index, size in zip(indices[:3], instance_mask.shape, strict=True):
             valid &= (index >= 0) & (index < int(size))
         safe = tuple(
             index.clamp(min=0, max=max(int(size) - 1, 0))
-            for index, size in zip(indices[:3], instance_mask.shape)
+            for index, size in zip(indices[:3], instance_mask.shape, strict=True)
         )
         valid &= instance_mask[safe]
     return tuple(index[valid] for index in indices)

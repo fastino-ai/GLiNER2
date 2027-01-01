@@ -9,10 +9,10 @@ import pytest
 import torch
 
 from gliner2.classification import constraints as C
+from gliner2.classification.compiler import compile_schema
 from gliner2.classification.engine import ClassificationConfig, Classifier
 from gliner2.classification.long_text import aggregate_scores
 from gliner2.classification.schema import ClassificationSchema
-from gliner2.classification.compiler import compile_schema
 from gliner2.classification.scoring import ClassificationScores
 from gliner2.models.base import BaseExtractorModel
 
@@ -41,8 +41,8 @@ class _TextKeyedProcessor:
         batch.attention_mask = torch.ones_like(batch.input_ids)
         batch.task_types = [["classifications"] * len(self.tasks) for _ in texts]
         batch.schema_tokens_list = [[
-            ["(", "[P]", name, "("] + sum(([["[L]", l][k] for k in (0, 1)]
-                                           for l in labels), []) + [")", ")"]
+            ["(", "[P]", name, "("] + sum(([["[L]", lbl][k] for k in (0, 1)]
+                                           for lbl in labels), []) + [")", ")"]
             for name, labels in self.tasks
         ] for _ in texts]
         batch._texts = texts
@@ -57,7 +57,7 @@ class _TextKeyedProcessor:
             per_task = []
             for name, labels in self.tasks:
                 rows = [torch.zeros(4)]
-                rows += [torch.full((4,), self.logits_by_key[key][name][l]) for l in labels]
+                rows += [torch.full((4,), self.logits_by_key[key][name][lbl]) for lbl in labels]
                 per_task.append(rows)
             schema.append(per_task)
         return token, schema

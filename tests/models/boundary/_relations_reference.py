@@ -5,13 +5,18 @@ tests/models/boundary/test_relation_select_equivalence.py compares every output 
 """
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import torch
 import torch.nn.functional as F
 
 from gliner2.models.boundary.relations import (  # noqa: F401
-    CandidateTensorBatch, QueryLayout, RelationPairBatch, RelationTypeSpec, TypedRelationPairGenerator, _query_type,
+    CandidateTensorBatch,
+    QueryLayout,
+    RelationPairBatch,
+    RelationTypeSpec,
+    TypedRelationPairGenerator,
+    _query_type,
 )
 
 

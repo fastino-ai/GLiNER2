@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any
 
 from .lattice import SpanRef, sigmoid
 
@@ -16,8 +17,8 @@ class JointEntity:
     text: str
     start: int
     end: int
-    confidence: Optional[float] = None
-    sentence_id: Optional[int] = None
+    confidence: float | None = None
+    sentence_id: int | None = None
     rescued: bool = False
 
     @property
@@ -25,12 +26,12 @@ class JointEntity:
         return self.type
 
     @property
-    def span(self) -> Tuple[int, int]:
+    def span(self) -> tuple[int, int]:
         return (self.start, self.end)
 
     def to_dict(self, include_confidence: bool = True,
-                include_spans: bool = True) -> Dict[str, Any]:
-        value: Dict[str, Any] = {"id": self.id, "type": self.type, "text": self.text}
+                include_spans: bool = True) -> dict[str, Any]:
+        value: dict[str, Any] = {"id": self.id, "type": self.type, "text": self.text}
         if include_spans:
             value.update(start=self.start, end=self.end)
             if self.sentence_id is not None:
@@ -47,15 +48,15 @@ class JointRelation:
     type: str
     head: str
     tail: str
-    confidence: Optional[float] = None
+    confidence: float | None = None
     derived: bool = False
 
     @property
     def label(self) -> str:
         return self.type
 
-    def to_dict(self, include_confidence: bool = True) -> Dict[str, Any]:
-        value: Dict[str, Any] = {"type": self.type, "head": self.head, "tail": self.tail}
+    def to_dict(self, include_confidence: bool = True) -> dict[str, Any]:
+        value: dict[str, Any] = {"type": self.type, "head": self.head, "tail": self.tail}
         if include_confidence and self.confidence is not None:
             value["confidence"] = self.confidence
         if self.derived:
@@ -66,8 +67,8 @@ class JointRelation:
 @dataclass
 class JointResult:
     text: str
-    entities: List[JointEntity] = field(default_factory=list)
-    relations: List[JointRelation] = field(default_factory=list)
+    entities: list[JointEntity] = field(default_factory=list)
+    relations: list[JointRelation] = field(default_factory=list)
     default_include_confidence: bool = field(default=True, repr=False, compare=False)
     default_include_spans: bool = field(default=True, repr=False, compare=False)
     # False when the decoder could not satisfy the declared hard constraints and
@@ -92,27 +93,27 @@ class JointResult:
 
     get_entity = entity
 
-    def entities_by_type(self, entity_type: str) -> List[JointEntity]:
+    def entities_by_type(self, entity_type: str) -> list[JointEntity]:
         return [entity for entity in self.entities if entity.type == entity_type]
 
-    def relations_by_type(self, relation_type: str) -> List[JointRelation]:
+    def relations_by_type(self, relation_type: str) -> list[JointRelation]:
         return [relation for relation in self.relations if relation.type == relation_type]
 
-    def outgoing(self, entity: Any, relation_type: Optional[str] = None) -> List[JointRelation]:
+    def outgoing(self, entity: Any, relation_type: str | None = None) -> list[JointRelation]:
         entity_id = entity.id if isinstance(entity, JointEntity) else str(entity)
         return [relation for relation in self.relations
                 if relation.head == entity_id and
                 (relation_type is None or relation.type == relation_type)]
 
-    def incoming(self, entity: Any, relation_type: Optional[str] = None) -> List[JointRelation]:
+    def incoming(self, entity: Any, relation_type: str | None = None) -> list[JointRelation]:
         entity_id = entity.id if isinstance(entity, JointEntity) else str(entity)
         return [relation for relation in self.relations
                 if relation.tail == entity_id and
                 (relation_type is None or relation.type == relation_type)]
 
-    def neighbors(self, entity: Any, relation_type: Optional[str] = None) -> List[JointEntity]:
+    def neighbors(self, entity: Any, relation_type: str | None = None) -> list[JointEntity]:
         entity_id = entity.id if isinstance(entity, JointEntity) else str(entity)
-        ids: List[str] = []
+        ids: list[str] = []
         for relation in self.relations:
             if relation_type is not None and relation.type != relation_type:
                 continue
@@ -123,14 +124,14 @@ class JointResult:
         seen = set()
         return [self.entity(value) for value in ids if not (value in seen or seen.add(value))]
 
-    def relations_of(self, entity: Any, relation_type: Optional[str] = None) -> List[JointRelation]:
+    def relations_of(self, entity: Any, relation_type: str | None = None) -> list[JointRelation]:
         entity_id = entity.id if isinstance(entity, JointEntity) else str(entity)
         return [relation for relation in self.relations if
                 (relation.head == entity_id or relation.tail == entity_id) and
                 (relation_type is None or relation.type == relation_type)]
 
-    def to_dict(self, include_confidence: Optional[bool] = None,
-                include_spans: Optional[bool] = None, include_text: bool = False) -> Dict[str, Any]:
+    def to_dict(self, include_confidence: bool | None = None,
+                include_spans: bool | None = None, include_text: bool = False) -> dict[str, Any]:
         if include_confidence is None:
             include_confidence = self.default_include_confidence
         if include_spans is None:
@@ -179,9 +180,9 @@ class ResultBuilder:
         self.include_spans = bool(_get(config, "include_spans", default=include_spans))
         self.include_count = include_count
 
-    def build(self, solution: Any, problem: Any = None, text: Optional[str] = None,
-              include_confidence: Optional[bool] = None,
-              include_spans: Optional[bool] = None, candidates: Any = None,
+    def build(self, solution: Any, problem: Any = None, text: str | None = None,
+              include_confidence: bool | None = None,
+              include_spans: bool | None = None, candidates: Any = None,
               candidate_set: Any = None, lattice: Any = None, **_: Any) -> JointResult:
         confidence_flag = self.include_confidence if include_confidence is None else include_confidence
         spans_flag = self.include_spans if include_spans is None else include_spans
@@ -193,9 +194,9 @@ class ResultBuilder:
         normalized = [self._entity_parts(item, problem, document, lattice) for item in entity_records]
         normalized.sort(key=lambda item: (item[1].char_start, item[1].char_end, item[0], item[1].text))
 
-        entities: List[JointEntity] = []
-        record_to_id: Dict[Any, str] = {}
-        span_label_to_id: Dict[Tuple[str, int, int], str] = {}
+        entities: list[JointEntity] = []
+        record_to_id: dict[Any, str] = {}
+        span_label_to_id: dict[tuple[str, int, int], str] = {}
         for index, (label, span, scores, rescued, source) in enumerate(normalized):
             entity_id = f"e{index + 1}"
             confidence = _geometric_mean(scores) if confidence_flag else None
@@ -209,7 +210,7 @@ class ResultBuilder:
             span_label_to_id[(label, span.char_start, span.char_end)] = entity_id
 
         relation_records = self._selected(solution, problem, "relations")
-        relations: List[JointRelation] = []
+        relations: list[JointRelation] = []
         for item in relation_records:
             label = str(_get(item, "type", "label", "relation", "relation_type"))
             head = self._endpoint_id(_get(item, "head", "source", "head_entity"), record_to_id,
@@ -227,7 +228,7 @@ class ResultBuilder:
     __call__ = build
 
     @staticmethod
-    def _selected(solution: Any, problem: Any, kind: str) -> List[Any]:
+    def _selected(solution: Any, problem: Any, kind: str) -> list[Any]:
         aliases = (kind, "nodes") if kind == "entities" else (kind, "edges")
         direct = _get(solution, *aliases, default=None)
         if direct is not None:
@@ -248,7 +249,7 @@ class ResultBuilder:
 
     @staticmethod
     def _entity_parts(item: Any, problem: Any, text: str,
-                      lattice: Any = None) -> Tuple[str, SpanRef, List[float], bool, Any]:
+                      lattice: Any = None) -> tuple[str, SpanRef, list[float], bool, Any]:
         label = str(_get(item, "type", "label", "entity_type"))
         span = _get(item, "span", "span_ref", default=None)
         if isinstance(span, int):
@@ -276,8 +277,8 @@ class ResultBuilder:
 
     @staticmethod
     def _endpoint_id(endpoint: Any, records: Mapping[Any, str],
-                     spans: Mapping[Tuple[str, int, int], str],
-                     normalized: Sequence[Tuple[Any, ...]]) -> str:
+                     spans: Mapping[tuple[str, int, int], str],
+                     normalized: Sequence[tuple[Any, ...]]) -> str:
         if isinstance(endpoint, str) and endpoint.startswith("e"):
             return endpoint
         identity = _identity(endpoint)
@@ -312,8 +313,8 @@ def _identity(value: Any) -> Any:
         return ("object", id(value))
 
 
-def _scores(value: Any, include_count: bool) -> List[float]:
-    scores: List[float] = []
+def _scores(value: Any, include_count: bool) -> list[float]:
+    scores: list[float] = []
     explicit = _get(value, "probabilities", "confidences", "scores", default=None)
     if explicit is not None and not isinstance(explicit, (str, bytes, Mapping)):
         scores.extend(float(item) for item in explicit)
@@ -335,7 +336,7 @@ def _scores(value: Any, include_count: bool) -> List[float]:
     return scores
 
 
-def _geometric_mean(values: Iterable[float]) -> Optional[float]:
+def _geometric_mean(values: Iterable[float]) -> float | None:
     values = list(values)
     if not values:
         return None

@@ -34,8 +34,9 @@ import sys
 import tarfile
 import tempfile
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
 import torch
 
@@ -65,15 +66,15 @@ SEEDS = [
 ]
 
 
-def csv(value: str) -> List[str]:
+def csv(value: str) -> list[str]:
     return [x.strip() for x in value.split(",") if x.strip()]
 
 
-def csv_int(value: str) -> List[int]:
+def csv_int(value: str) -> list[int]:
     return [int(x) for x in csv(value)]
 
 
-def csv_float(value: str) -> List[float]:
+def csv_float(value: str) -> list[float]:
     return [float(x) for x in csv(value)]
 
 
@@ -100,19 +101,19 @@ def reset_peak(device: torch.device) -> None:
         torch.cuda.reset_peak_memory_stats(device)
 
 
-def peak_mb(device: torch.device) -> Optional[float]:
+def peak_mb(device: torch.device) -> float | None:
     if device.type != "cuda":
         return None
     return torch.cuda.max_memory_allocated(device) / 2**20
 
 
-def clear(device: Optional[torch.device] = None) -> None:
+def clear(device: torch.device | None = None) -> None:
     gc.collect()
     if device is not None and device.type == "cuda":
         torch.cuda.empty_cache()
 
 
-def cpu_plan(device: str) -> Tuple[int, int, int]:
+def cpu_plan(device: str) -> tuple[int, int, int]:
     """Return (logical_cpus, torch_compute_threads, preprocessing_workers)."""
     total = os.cpu_count() or 1
     if device == "cpu":
@@ -144,7 +145,7 @@ def device_label(device: torch.device) -> str:
     return platform.processor() or platform.machine() or "CPU"
 
 
-def available_devices(requested: Sequence[str]) -> List[str]:
+def available_devices(requested: Sequence[str]) -> list[str]:
     if requested == ["auto"]:
         return ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
     bad = set(requested) - {"cpu", "cuda"}
@@ -153,7 +154,7 @@ def available_devices(requested: Sequence[str]) -> List[str]:
     return [d for d in requested if d != "cuda" or torch.cuda.is_available()]
 
 
-def dtypes_for(device: str, requested: Sequence[str]) -> List[str]:
+def dtypes_for(device: str, requested: Sequence[str]) -> list[str]:
     if requested != ["auto"]:
         return list(requested)
     if device == "cpu":
@@ -210,7 +211,7 @@ def semantic(obj: Any) -> Any:
     return obj
 
 
-def confidences(obj: Any, out: Optional[List[float]] = None) -> List[float]:
+def confidences(obj: Any, out: list[float] | None = None) -> list[float]:
     out = [] if out is None else out
     obj = jsonable(obj)
     if isinstance(obj, dict):
@@ -225,7 +226,7 @@ def confidences(obj: Any, out: Optional[List[float]] = None) -> List[float]:
     return sorted(out)
 
 
-def signature(outputs: Sequence[Any]) -> Dict[str, Any]:
+def signature(outputs: Sequence[Any]) -> dict[str, Any]:
     hashes, confs = [], []
     for output in outputs:
         payload = json.dumps(semantic(output), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -234,16 +235,16 @@ def signature(outputs: Sequence[Any]) -> Dict[str, Any]:
     return {"hashes": hashes, "confidences": confs}
 
 
-def compare_signature(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
+def compare_signature(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     n = max(len(a["hashes"]), len(b["hashes"]))
-    exact = sum(x == y for x, y in zip(a["hashes"], b["hashes"]))
-    diffs: List[float] = []
+    exact = sum(x == y for x, y in zip(a["hashes"], b["hashes"], strict=False))
+    diffs: list[float] = []
     shape_mismatch = 0
-    for x, y in zip(a["confidences"], b["confidences"]):
+    for x, y in zip(a["confidences"], b["confidences"], strict=False):
         if len(x) != len(y):
             shape_mismatch += 1
         else:
-            diffs.extend(abs(float(i) - float(j)) for i, j in zip(x, y))
+            diffs.extend(abs(float(i) - float(j)) for i, j in zip(x, y, strict=True))
     return {
         "documents": n,
         "exact_documents": exact,
@@ -260,7 +261,7 @@ def compare_signature(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def load_corpus(path: Path, limit: int) -> List[str]:
+def load_corpus(path: Path, limit: int) -> list[str]:
     if path.suffix.lower() == ".jsonl":
         rows = []
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -281,7 +282,7 @@ def load_corpus(path: Path, limit: int) -> List[str]:
     return rows[:limit] if limit else rows
 
 
-def generate_corpus(model_id: str, docs: int, target_lengths: Sequence[int], seed: int) -> List[str]:
+def generate_corpus(model_id: str, docs: int, target_lengths: Sequence[int], seed: int) -> list[str]:
     from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(model_id)
@@ -314,7 +315,7 @@ def generate_exact_token_corpus(
     docs: int,
     target_tokens: int,
     seed: int,
-) -> List[str]:
+) -> list[str]:
     """Generate deterministic texts that re-tokenize to exactly target_tokens."""
     from transformers import AutoTokenizer
 
@@ -323,11 +324,11 @@ def generate_exact_token_corpus(
 
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     rng = random.Random(seed)
-    out: List[str] = []
+    out: list[str] = []
 
     for _ in range(docs):
-        parts: List[str] = []
-        ids: List[int] = []
+        parts: list[str] = []
+        ids: list[int] = []
         while len(ids) < target_tokens + 32:
             parts.append(rng.choice(SEEDS))
             ids = tokenizer.encode(" ".join(parts), add_special_tokens=False)
@@ -426,7 +427,7 @@ def run_standard(model, task: str, texts: Sequence[str], bs: int, threshold: flo
 
 
 
-def scaling_entity_types(query_count: int) -> List[str]:
+def scaling_entity_types(query_count: int) -> list[str]:
     """Deterministic synthetic entity labels used only for controlled Q scaling."""
     if query_count <= 0:
         raise ValueError("query_count must be positive")
@@ -451,7 +452,7 @@ def run_scaling(
     cache = getattr(model, "_benchmark_scaling_schemas", None)
     if cache is None:
         cache = {}
-        setattr(model, "_benchmark_scaling_schemas", cache)
+        model._benchmark_scaling_schemas = cache
     schema = cache.get(query_count)
     if schema is None:
         schema = model.create_schema().entities(scaling_entity_types(query_count))
@@ -524,7 +525,7 @@ def run_joint_full(model, texts: Sequence[str], bs: int, max_len: int):
             os.environ["TOKENIZERS_PARALLELISM"] = previous
 
 
-def timed(fn, device: torch.device, repeats: int) -> Tuple[float, List[float], Optional[float]]:
+def timed(fn, device: torch.device, repeats: int) -> tuple[float, list[float], float | None]:
     times, peaks = [], []
     for _ in range(repeats):
         reset_peak(device)
@@ -590,7 +591,7 @@ def training_batch(model, bs: int, max_len: int, device: torch.device, dtype: to
     return collator([dataset[i] for i in range(len(dataset))]).to(device, dtype=dtype)
 
 
-def loss_dict(out: Dict[str, Any]) -> Dict[str, float]:
+def loss_dict(out: dict[str, Any]) -> dict[str, float]:
     result = {}
     for key in ("total_loss", "classification_loss", "structure_loss", "count_loss"):
         if key in out:
@@ -759,14 +760,21 @@ def worker(repo: Path, variant: str, config_path: Path, corpus_path: Path, outpu
                                         model, warm, query_count, bs,
                                         cfg["max_len"], workers,
                                     )
-                                    fn = lambda tl=token_length, q=query_count, bs=bs: run_scaling(
-                                        model,
-                                        scaling_corpora[int(tl)],
-                                        q,
-                                        bs,
-                                        cfg["max_len"],
-                                        workers,
-                                    )
+                                    def fn(
+                                        model=model,
+                                        tl=token_length,
+                                        q=query_count,
+                                        bs=bs,
+                                        workers=workers,
+                                    ):
+                                        return run_scaling(
+                                            model,
+                                            scaling_corpora[int(tl)],
+                                            q,
+                                            bs,
+                                            cfg["max_len"],
+                                            workers,
+                                        )
                                     med, times, peak = timed(fn, device, cfg["repeats"])
                                     dps = len(scale_texts) / med
                                     scaling_rows.append({
@@ -806,13 +814,19 @@ def worker(repo: Path, variant: str, config_path: Path, corpus_path: Path, outpu
                         try:
                             if task == "joint":
                                 run_joint_score(model, warm, bs, cfg["max_len"])
-                                fn = lambda: run_joint_score(model, texts, bs, cfg["max_len"])
+
+                                def fn(model=model, bs=bs):
+                                    return run_joint_score(model, texts, bs, cfg["max_len"])
+
                                 scope = "joint_batch_score"
                             else:
                                 run_standard(model, task, warm, bs, cfg["speed_threshold"], cfg["max_len"], workers)
-                                fn = lambda task=task, bs=bs: run_standard(
-                                    model, task, texts, bs, cfg["speed_threshold"], cfg["max_len"], workers
-                                )
+
+                                def fn(model=model, task=task, bs=bs, workers=workers):
+                                    return run_standard(
+                                        model, task, texts, bs, cfg["speed_threshold"], cfg["max_len"], workers
+                                    )
+
                                 scope = "end_to_end"
                             med, times, peak = timed(fn, device, cfg["repeats"])
                             speed_rows.append({
@@ -918,22 +932,22 @@ def launch(script: Path, repo: Path, variant: str, cfg: Path, corpus: Path, out:
     subprocess.run(cmd, cwd=repo, env=env, check=True)
 
 
-def indexed_runs(data: Dict[str, Any]) -> Dict[Tuple[str, str], Dict[str, Any]]:
+def indexed_runs(data: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
     return {(r["device"], r["dtype"]): r for r in data["runs"]}
 
 
-def rows_by_bs(rows: Sequence[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+def rows_by_bs(rows: Sequence[dict[str, Any]]) -> dict[int, dict[str, Any]]:
     return {int(r["batch_size"]): r for r in rows}
 
 
-def scaling_index(rows: Sequence[Dict[str, Any]]) -> Dict[Tuple[int, int, int], Dict[str, Any]]:
+def scaling_index(rows: Sequence[dict[str, Any]]) -> dict[tuple[int, int, int], dict[str, Any]]:
     return {
         (int(r["tokens"]), int(r["queries"]), int(r["batch_size"])): r
         for r in rows
     }
 
 
-def compare(legacy: Dict[str, Any], current: Dict[str, Any]) -> Dict[str, Any]:
+def compare(legacy: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
     out = {"configs": []}
     lr, cr = indexed_runs(legacy), indexed_runs(current)
     for key in sorted(set(lr) & set(cr)):
@@ -1029,7 +1043,7 @@ def compare(legacy: Dict[str, Any], current: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def print_comparison(data: Dict[str, Any]) -> None:
+def print_comparison(data: dict[str, Any]) -> None:
     for cfg in data["configs"]:
         print("\n" + "#" * 92)
         print(f"device={cfg['device']} dtype={cfg['dtype']}")

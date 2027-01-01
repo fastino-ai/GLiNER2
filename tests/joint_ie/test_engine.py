@@ -41,7 +41,7 @@ class FakeProcessor:
 
     def collate_fn_inference(self, rows, max_len=None):
         self.calls += 1
-        texts, schemas = zip(*rows)
+        texts, schemas = zip(*rows, strict=True)
         return FakeBatch(list(texts), list(schemas))
 
     def extract_embeddings_from_batch(self, encoded, input_ids, batch):

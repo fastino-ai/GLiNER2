@@ -13,14 +13,15 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 import torch
 
 from ..joint_ie.calibration import Calibrator
 from ..models.loading import LOAD_OPTIONS
-from .compiler import CompiledClassificationSchema, compile_schema, _fingerprint
-from .decoding import build_problem, decode as _decode
+from .compiler import CompiledClassificationSchema, _fingerprint, compile_schema
+from .decoding import build_problem
+from .decoding import decode as _decode
 from .errors import SchemaError
 from .result import ResultBuilder
 from .schema import ClassificationSchema
@@ -40,11 +41,11 @@ class ClassificationConfig:
     candidate_threshold: float = 0.5
     max_candidates_per_task: int = 64
     batch_size: int = 8
-    max_len: Optional[int] = None
+    max_len: int | None = None
     include_confidence: bool = True
     on_infeasible: str = "relax"
     # Applied to raw logits at decode time, before per-task ``temperature``.
-    calibrator: Optional[Calibrator] = None
+    calibrator: Calibrator | None = None
 
     def __post_init__(self):
         if self.decoder not in _DECODERS:
@@ -75,13 +76,13 @@ class Classifier:
         self.scorer = scorer or ClassificationScorer(model, device=device, dtype=dtype)
         self._result_builder = result_builder or ResultBuilder()
         self._decode = decoder or _decode
-        self._compile_cache: "OrderedDict[str, CompiledClassificationSchema]" = OrderedDict()
+        self._compile_cache: OrderedDict[str, CompiledClassificationSchema] = OrderedDict()
 
     # ---- construction --------------------------------------------------
 
     @classmethod
     def from_pretrained(cls, repo_or_dir: str, *, device=None, dtype=None,
-                        **kwargs) -> "Classifier":
+                        **kwargs) -> Classifier:
         from gliner2 import AutoExtractor
         unknown = sorted(set(kwargs) - _MODEL_LOAD_OPTIONS)
         if unknown:
@@ -103,11 +104,11 @@ class Classifier:
     def dtype(self):
         return self.scorer.dtype
 
-    def to(self, device=None, dtype=None) -> "Classifier":
+    def to(self, device=None, dtype=None) -> Classifier:
         self.scorer.to(device=device, dtype=dtype)
         return self
 
-    def eval(self) -> "Classifier":
+    def eval(self) -> Classifier:
         self.scorer.eval()
         return self
 
@@ -134,7 +135,7 @@ class Classifier:
     # ---- scoring -------------------------------------------------------
 
     @torch.inference_mode()
-    def score(self, text: str, schema, *, config: Optional[ClassificationConfig] = None):
+    def score(self, text: str, schema, *, config: ClassificationConfig | None = None):
         config = config or ClassificationConfig()
         compiled = self.compile_schema(schema)
         return self.scorer.score(text, compiled, max_len=config.max_len)
@@ -145,7 +146,7 @@ class Classifier:
         return self.compile_schema(schema)
 
     @torch.inference_mode()
-    def batch_score(self, texts, schema, *, config: Optional[ClassificationConfig] = None,
+    def batch_score(self, texts, schema, *, config: ClassificationConfig | None = None,
                     hidden_states=None):
         """Score texts against one schema or one schema per text.
 
@@ -168,7 +169,7 @@ class Classifier:
 
     @torch.inference_mode()
     def decode(self, scores, schema, *, active=None,
-               config: Optional[ClassificationConfig] = None):
+               config: ClassificationConfig | None = None):
         config = config or ClassificationConfig()
         compiled = self.compile_schema(schema)
         if scores.fingerprint != compiled.fingerprint:
@@ -193,14 +194,14 @@ class Classifier:
 
     @torch.inference_mode()
     def classify(self, text: str, schema, *, active=None,
-                 config: Optional[ClassificationConfig] = None):
+                 config: ClassificationConfig | None = None):
         config = config or ClassificationConfig()
         scores = self.score(text, schema, config=config)
         return self.decode(scores, schema, active=active, config=config)
 
     @torch.inference_mode()
     def batch_classify(self, texts, schema, *, active=None,
-                       config: Optional[ClassificationConfig] = None,
+                       config: ClassificationConfig | None = None,
                        hidden_states=None):
         """Classify texts against one schema or one schema per text.
 
@@ -225,7 +226,7 @@ class Classifier:
 
     @torch.inference_mode()
     def classify_long(self, text: str, schema, *, active=None,
-                      config: Optional[ClassificationConfig] = None,
+                      config: ClassificationConfig | None = None,
                       chunk_size: int = 384, chunk_overlap: int = 64,
                       aggregate: str = "max"):
         """Aggregate per-chunk logits, then decode once (see ``long_text``)."""

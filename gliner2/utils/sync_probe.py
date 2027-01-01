@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import warnings
-from typing import Dict, Iterator
+from collections.abc import Iterator
 
 import torch
 
 
 @contextlib.contextmanager
-def count_cuda_syncs() -> Iterator[Dict[str, int]]:
+def count_cuda_syncs() -> Iterator[dict[str, int]]:
     """Count device-to-host synchronization warnings inside the block."""
     counter = {"n": 0}
     if not torch.cuda.is_available():

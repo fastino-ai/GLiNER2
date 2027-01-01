@@ -8,7 +8,6 @@ import torch
 from gliner2.models.candidates import CandidateSet, ScoredSpanCandidate
 from gliner2.models.outputs import (
     CandidateTensorBatch,
-    PackedCandidateBatch,
     ExtractorOutput,
 )
 

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any
 
 from .calibration import Calibrator, IdentityCalibrator
 
@@ -36,7 +37,7 @@ class SpanRef:
     char_start: int
     char_end: int
     text: str
-    sentence_id: Optional[int] = None
+    sentence_id: int | None = None
 
     def __post_init__(self) -> None:
         if min(self.start, self.end, self.char_start, self.char_end) < 0:
@@ -64,7 +65,7 @@ class ScoreBlock:
     scores: Mapping[str, Any] = field(default_factory=dict)
 
     @property
-    def labels(self) -> Tuple[str, ...]:
+    def labels(self) -> tuple[str, ...]:
         return tuple(self.scores)
 
     def logits(self, label: str) -> Any:
@@ -96,7 +97,7 @@ class JointScoreLattice:
     def probability(self, logit: Any) -> float:
         return sigmoid(self.calibrator.calibrate(logit))
 
-    def top_entities(self, span: Optional[Any] = None, k: Optional[int] = None) -> List[Tuple[Any, ...]]:
+    def top_entities(self, span: Any | None = None, k: int | None = None) -> list[tuple[Any, ...]]:
         """Rank entity scores.
 
         With ``span`` (index or SpanRef), returns ``(label, probability)``.
@@ -116,16 +117,16 @@ class JointScoreLattice:
                                        row[0].char_start, row[0].char_end, row[1]))
         return rows if k is None else rows[:max(0, k)]
 
-    def top_heads(self, relation: str, tail: Optional[Any] = None,
-                  k: Optional[int] = None) -> List[Tuple[SpanRef, float]]:
+    def top_heads(self, relation: str, tail: Any | None = None,
+                  k: int | None = None) -> list[tuple[SpanRef, float]]:
         return self._top_role(self.head_scores, relation, tail, k)
 
-    def top_tails(self, relation: str, head: Optional[Any] = None,
-                  k: Optional[int] = None) -> List[Tuple[SpanRef, float]]:
+    def top_tails(self, relation: str, head: Any | None = None,
+                  k: int | None = None) -> list[tuple[SpanRef, float]]:
         return self._top_role(self.tail_scores, relation, head, k)
 
-    def _top_role(self, block: ScoreBlock, relation: str, other: Optional[Any],
-                  k: Optional[int]) -> List[Tuple[SpanRef, float]]:
+    def _top_role(self, block: ScoreBlock, relation: str, other: Any | None,
+                  k: int | None) -> list[tuple[SpanRef, float]]:
         values = block.scores[relation]
         if other is not None:
             other_index = self._span_index(other)

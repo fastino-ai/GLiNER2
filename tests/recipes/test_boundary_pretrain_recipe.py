@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 import yaml
+from recipes.boundary_pretrain import train as recipe
 
+from gliner2.processor import SamplingConfig, SchemaTransformer
 from gliner2.training.data import InputExample
 from gliner2.training.trainer import ExtractorCollator
-from gliner2.processor import SamplingConfig, SchemaTransformer
-from recipes.boundary_pretrain import train as recipe
 from tests.fixtures.tiny_tokenizer import build_tiny_tokenizer
 
 

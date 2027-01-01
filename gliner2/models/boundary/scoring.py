@@ -16,15 +16,14 @@ double-count them (Finding 7).
 from __future__ import annotations
 
 import math
-from typing import Optional
 
 import torch
 import torch.nn as nn
 
 from gliner2.models.boundary.constants import MASK_LOGIT
-from gliner2.models.boundary.proposal import BoundaryProposals
 from gliner2.models.boundary.content import SpanContentPooler
 from gliner2.models.boundary.indexing import gather_states
+from gliner2.models.boundary.proposal import BoundaryProposals
 from gliner2.models.boundary.rotary import RotaryBoundaryEmbedding
 
 
@@ -37,7 +36,7 @@ def interval_prefix_score(
     prefix: torch.Tensor,
     starts: torch.LongTensor,
     ends: torch.LongTensor,
-    mean: Optional[torch.Tensor] = None,
+    mean: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """``prefix[..., end] - prefix[..., start]`` for ``[B, Q, C]`` indices.
 
@@ -95,7 +94,7 @@ class SparseBoundaryPairScorer(nn.Module):
         endpoint_difference_features: bool = False,
         reranker_endpoint_compat: bool = True,
         multihead_pair_compat_heads: int = 1,
-        content_hidden_size: Optional[int] = None,
+        content_hidden_size: int | None = None,
     ):
         super().__init__()
         self.boundary_dim = boundary_dim
@@ -181,11 +180,11 @@ class SparseBoundaryPairScorer(nn.Module):
         proposals: BoundaryProposals,
         start_logits: torch.Tensor,         # [B, Q, L+1]
         end_logits: torch.Tensor,           # [B, Q, L+1]
-        inside_prefix: Optional[torch.Tensor],  # [B, Q, L+1] or None
+        inside_prefix: torch.Tensor | None,  # [B, Q, L+1] or None
         text_lengths: torch.LongTensor,     # [B]
-        text_states: Optional[torch.Tensor] = None,
-        text_mask: Optional[torch.BoolTensor] = None,
-        inside_prefix_mean: Optional[torch.Tensor] = None,
+        text_states: torch.Tensor | None = None,
+        text_mask: torch.BoolTensor | None = None,
+        inside_prefix_mean: torch.Tensor | None = None,
     ) -> torch.Tensor:
         starts = proposals.indices[..., 0]   # [B,Q,C]
         ends = proposals.indices[..., 1]

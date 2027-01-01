@@ -20,14 +20,15 @@ Usage:
 
 from __future__ import annotations
 
-import os
 import logging
+import os
 import warnings
 from collections import OrderedDict
-from typing import Any, Dict, List, Optional, Union, Literal
-from urllib3.util import Retry
+from typing import Any, Literal
+
 import requests
 from requests.adapters import HTTPAdapter
+from urllib3.util import Retry
 
 from gliner2.inference.chunking import merge_chunk_results, split_text_into_chunks
 
@@ -40,14 +41,14 @@ _CLIENT_ONLY_SCHEMA_KEYS = ("entity_dtype", "entity_threshold", "relation_thresh
 class GLiNER2APIError(Exception):
     """Base exception for GLiNER2 API errors."""
     
-    def __init__(self, message: str, status_code: Optional[int] = None, response_data: Optional[Dict] = None):
+    def __init__(self, message: str, status_code: int | None = None, response_data: dict | None = None):
         super().__init__(message)
         self.status_code = status_code
         self.response_data = response_data
         # Populated when a partitioned batch fails after earlier partitions
         # succeeded. Callers can persist completed work before deciding to retry.
-        self.partial_results: List[Any] = []
-        self.failed_range: Optional[tuple[int, int]] = None
+        self.partial_results: list[Any] = []
+        self.failed_range: tuple[int, int] | None = None
 
 
 class AuthenticationError(GLiNER2APIError):
@@ -72,7 +73,7 @@ class StructureBuilderAPI:
     This mirrors the interface of StructureBuilder from the local model.
     """
     
-    def __init__(self, schema: 'SchemaAPI', parent: str):
+    def __init__(self, schema: SchemaAPI, parent: str):
         self.schema = schema
         self.parent = parent
         self.fields = OrderedDict()
@@ -83,11 +84,11 @@ class StructureBuilderAPI:
         self,
         name: str,
         dtype: Literal["str", "list"] = "list",
-        choices: Optional[List[str]] = None,
-        description: Optional[str] = None,
-        threshold: Optional[float] = None,
-        validators: Optional[List] = None
-    ) -> 'StructureBuilderAPI':
+        choices: list[str] | None = None,
+        description: str | None = None,
+        threshold: float | None = None,
+        validators: list | None = None
+    ) -> StructureBuilderAPI:
         """Add a field to the structured data."""
         # Warn if validators are used (not supported in API mode)
         if validators:
@@ -164,10 +165,10 @@ class SchemaAPI:
     
     def entities(
         self,
-        entity_types: Union[str, List[str], Dict[str, Union[str, Dict]]],
+        entity_types: str | list[str] | dict[str, str | dict],
         dtype: Literal["str", "list"] = "list",
-        threshold: Optional[float] = None
-    ) -> 'SchemaAPI':
+        threshold: float | None = None
+    ) -> SchemaAPI:
         """Add entity extraction task."""
         if self._active_structure_builder:
             self._active_structure_builder._auto_finish()
@@ -188,11 +189,11 @@ class SchemaAPI:
     def classification(
         self,
         task: str,
-        labels: Union[List[str], Dict[str, str]],
+        labels: list[str] | dict[str, str],
         multi_label: bool = False,
         cls_threshold: float = 0.5,
         **kwargs
-    ) -> 'SchemaAPI':
+    ) -> SchemaAPI:
         """Add a text classification task."""
         if self._active_structure_builder:
             self._active_structure_builder._auto_finish()
@@ -221,9 +222,9 @@ class SchemaAPI:
     
     def relations(
         self,
-        relation_types: Union[str, List[str], Dict[str, Union[str, Dict]]],
-        threshold: Optional[float] = None
-    ) -> 'SchemaAPI':
+        relation_types: str | list[str] | dict[str, str | dict],
+        threshold: float | None = None
+    ) -> SchemaAPI:
         """
         Add relation extraction task.
         
@@ -253,7 +254,7 @@ class SchemaAPI:
         self._relation_threshold = threshold
         return self
     
-    def build(self) -> Dict[str, Any]:
+    def build(self) -> dict[str, Any]:
         """Build the schema for API request."""
         if self._active_structure_builder:
             self._active_structure_builder._auto_finish()
@@ -299,8 +300,8 @@ class GLiNER2API:
     
     def __init__(
         self,
-        api_key: Optional[str] = None,
-        api_base_url: Optional[str] = None,
+        api_key: str | None = None,
+        api_base_url: str | None = None,
         timeout: float = 30.0,
         max_retries: int = 3,
     ):
@@ -354,7 +355,7 @@ class GLiNER2API:
         logger.debug(f"Initialized GLiNER2API for {self.base_url}")
 
     @staticmethod
-    def _safe_json(response: requests.Response) -> Optional[Dict[str, Any]]:
+    def _safe_json(response: requests.Response) -> dict[str, Any] | None:
         """Parse response JSON safely, returning None for empty/invalid payloads."""
         if not response.content:
             return None
@@ -378,7 +379,7 @@ class GLiNER2API:
         return f"{base}/gliner-2"
 
     @staticmethod
-    def _relations_with_threshold(relations: Any, threshold: float) -> Dict[str, Any]:
+    def _relations_with_threshold(relations: Any, threshold: float) -> dict[str, Any]:
         """Apply a default threshold to each relation, keeping per-relation overrides."""
         if isinstance(relations, dict):
             return {
@@ -392,7 +393,7 @@ class GLiNER2API:
         return {name: {"threshold": threshold} for name in relations}
 
     @classmethod
-    def _wire_schema(cls, schema: Dict[str, Any]) -> Dict[str, Any]:
+    def _wire_schema(cls, schema: dict[str, Any]) -> dict[str, Any]:
         """Translate a client schema dict to the API's unified schema."""
         wire = {
             key: value
@@ -425,18 +426,19 @@ class GLiNER2API:
                 f"Ignoring {' and '.join(unsent)}, which the hosted API does "
                 "not support; the request-level threshold applies to entities.",
                 UserWarning,
+                stacklevel=2,
             )
         return wire
 
     def _make_request(
         self,
-        text: Union[str, List[str]],
-        schema: Dict[str, Any],
+        text: str | list[str],
+        schema: dict[str, Any],
         threshold: float = 0.5,
         include_confidence: bool = False,
         include_spans: bool = False,
         format_results: bool = True,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Make an HTTP request to the GLiNER-2 API.
         
@@ -542,12 +544,12 @@ class GLiNER2API:
 
             return data.get("result", data)
         
-        except requests.exceptions.Timeout:
-            raise GLiNER2APIError(f"Request timed out after {self.timeout}s")
+        except requests.exceptions.Timeout as e:
+            raise GLiNER2APIError(f"Request timed out after {self.timeout}s") from e
         except requests.exceptions.ConnectionError as e:
-            raise GLiNER2APIError(f"Connection error: {str(e)}")
+            raise GLiNER2APIError(f"Connection error: {str(e)}") from e
         except requests.exceptions.RequestException as e:
-            raise GLiNER2APIError(f"Request failed: {str(e)}")
+            raise GLiNER2APIError(f"Request failed: {str(e)}") from e
     
     def create_schema(self) -> SchemaAPI:
         """Create a new schema for defining extraction tasks."""
@@ -575,7 +577,7 @@ class GLiNER2API:
             raise ValueError("batch_size must be greater than 0")
 
     @staticmethod
-    def _coerce_batch_result(result: Any, expected: int) -> List[Any]:
+    def _coerce_batch_result(result: Any, expected: int) -> list[Any]:
         """Validate one server reply against its client-side partition."""
         if isinstance(result, list):
             if len(result) != expected:
@@ -594,7 +596,7 @@ class GLiNER2API:
     @staticmethod
     def _mark_partial_failure(
         error: GLiNER2APIError,
-        partial_results: List[Any],
+        partial_results: list[Any],
         start: int,
         end: int,
     ) -> None:
@@ -603,19 +605,19 @@ class GLiNER2API:
 
     def _partitioned_task_call(
         self,
-        texts: List[str],
-        schema: Dict[str, Any],
+        texts: list[str],
+        schema: dict[str, Any],
         batch_size: int,
         threshold: float,
         format_results: bool,
         include_confidence: bool,
         include_spans: bool,
-    ) -> List[Any]:
+    ) -> list[Any]:
         """Send ordered client-side partitions without changing wire fields."""
         if not texts:
             return []
         self._validate_batch_size(batch_size)
-        results: List[Any] = []
+        results: list[Any] = []
         for start in range(0, len(texts), batch_size):
             end = min(start + batch_size, len(texts))
             partition = texts[start:end]
@@ -647,12 +649,12 @@ class GLiNER2API:
     def extract_entities(
         self,
         text: str,
-        entity_types: Union[List[str], Dict[str, Union[str, Dict]]],
+        entity_types: list[str] | dict[str, str | dict],
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Extract entities from text."""
         result = self._task_call(
             text, self._entity_schema(entity_types),
@@ -664,14 +666,14 @@ class GLiNER2API:
 
     def batch_extract_entities(
         self,
-        texts: List[str],
-        entity_types: Union[List[str], Dict[str, Union[str, Dict]]],
+        texts: list[str],
+        entity_types: list[str] | dict[str, str | dict],
         batch_size: int = 8,
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Batch extract entities from multiple texts."""
         return self._partitioned_task_call(
             texts,
@@ -686,7 +688,7 @@ class GLiNER2API:
     def extract_entities_long(
         self,
         text: str,
-        entity_types: Union[List[str], Dict[str, Union[str, Dict]]],
+        entity_types: list[str] | dict[str, str | dict],
         threshold: float = 0.5,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
@@ -695,8 +697,8 @@ class GLiNER2API:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        overlap_policy: str | None = None,
+    ) -> dict[str, Any]:
         """Extract entities from a long document using local chunk merging."""
         return self.batch_extract_entities_long(
             [text],
@@ -714,8 +716,8 @@ class GLiNER2API:
 
     def batch_extract_entities_long(
         self,
-        texts: List[str],
-        entity_types: Union[List[str], Dict[str, Union[str, Dict]]],
+        texts: list[str],
+        entity_types: list[str] | dict[str, str | dict],
         batch_size: int = 8,
         threshold: float = 0.5,
         num_workers: int = 0,
@@ -724,8 +726,8 @@ class GLiNER2API:
         include_spans: bool = False,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
+        overlap_policy: str | None = None,
+    ) -> list[dict[str, Any]]:
         if not format_results:
             raise ValueError(
                 "batch_extract_entities_long currently requires format_results=True"
@@ -767,12 +769,12 @@ class GLiNER2API:
     def classify_text(
         self,
         text: str,
-        tasks: Dict[str, Union[List[str], Dict[str, Any]]],
+        tasks: dict[str, list[str] | dict[str, Any]],
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Classify text into categories."""
         result = self._task_call(
             text, {"classifications": tasks},
@@ -786,14 +788,14 @@ class GLiNER2API:
 
     def batch_classify_text(
         self,
-        texts: List[str],
-        tasks: Dict[str, Union[List[str], Dict[str, Any]]],
+        texts: list[str],
+        tasks: dict[str, list[str] | dict[str, Any]],
         batch_size: int = 8,
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Batch classify multiple texts."""
         return self._partitioned_task_call(
             texts,
@@ -808,7 +810,7 @@ class GLiNER2API:
     def classify_text_long(
         self,
         text: str,
-        tasks: Dict[str, Union[List[str], Dict[str, Any]]],
+        tasks: dict[str, list[str] | dict[str, Any]],
         threshold: float = 0.5,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
@@ -817,8 +819,8 @@ class GLiNER2API:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        overlap_policy: str | None = None,
+    ) -> dict[str, Any]:
         return self.batch_classify_text_long(
             [text],
             tasks,
@@ -835,8 +837,8 @@ class GLiNER2API:
 
     def batch_classify_text_long(
         self,
-        texts: List[str],
-        tasks: Dict[str, Union[List[str], Dict[str, Any]]],
+        texts: list[str],
+        tasks: dict[str, list[str] | dict[str, Any]],
         batch_size: int = 8,
         threshold: float = 0.5,
         num_workers: int = 0,
@@ -845,8 +847,8 @@ class GLiNER2API:
         include_spans: bool = False,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
+        overlap_policy: str | None = None,
+    ) -> list[dict[str, Any]]:
         if not format_results:
             raise ValueError(
                 "batch_classify_text_long currently requires format_results=True"
@@ -887,12 +889,12 @@ class GLiNER2API:
     def extract_json(
         self,
         text: str,
-        structures: Dict[str, List[str]],
+        structures: dict[str, list[str]],
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Extract structured data from text."""
         return self._task_call(
             text, {"structures": structures},
@@ -901,14 +903,14 @@ class GLiNER2API:
 
     def batch_extract_json(
         self,
-        texts: List[str],
-        structures: Dict[str, List[str]],
+        texts: list[str],
+        structures: dict[str, list[str]],
         batch_size: int = 8,
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Batch extract structured data from multiple texts."""
         return self._partitioned_task_call(
             texts,
@@ -923,7 +925,7 @@ class GLiNER2API:
     def extract_json_long(
         self,
         text: str,
-        structures: Dict[str, List[str]],
+        structures: dict[str, list[str]],
         threshold: float = 0.5,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
@@ -932,8 +934,8 @@ class GLiNER2API:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        overlap_policy: str | None = None,
+    ) -> dict[str, Any]:
         return self.batch_extract_json_long(
             [text],
             structures,
@@ -950,8 +952,8 @@ class GLiNER2API:
 
     def batch_extract_json_long(
         self,
-        texts: List[str],
-        structures: Dict[str, List[str]],
+        texts: list[str],
+        structures: dict[str, list[str]],
         batch_size: int = 8,
         threshold: float = 0.5,
         num_workers: int = 0,
@@ -960,8 +962,8 @@ class GLiNER2API:
         include_spans: bool = False,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
+        overlap_policy: str | None = None,
+    ) -> list[dict[str, Any]]:
         if not format_results:
             raise ValueError(
                 "batch_extract_json_long currently requires format_results=True"
@@ -1002,12 +1004,12 @@ class GLiNER2API:
     def extract_relations(
         self,
         text: str,
-        relation_types: Union[str, List[str], Dict[str, Union[str, Dict]]],
+        relation_types: str | list[str] | dict[str, str | dict],
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Extract relations between entities from text."""
         schema = self.create_schema().relations(relation_types).build()
         return self._task_call(
@@ -1017,14 +1019,14 @@ class GLiNER2API:
 
     def batch_extract_relations(
         self,
-        texts: List[str],
-        relation_types: Union[str, List[str], Dict[str, Union[str, Dict]]],
+        texts: list[str],
+        relation_types: str | list[str] | dict[str, str | dict],
         batch_size: int = 8,
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Batch extract relations from multiple texts."""
         schema = self.create_schema().relations(relation_types).build()
         return self._partitioned_task_call(
@@ -1040,9 +1042,7 @@ class GLiNER2API:
     def extract_relations_long(
         self,
         text: str,
-        relation_types: Union[
-            str, List[str], Dict[str, Union[str, Dict]]
-        ],
+        relation_types: str | list[str] | dict[str, str | dict],
         threshold: float = 0.5,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
@@ -1051,8 +1051,8 @@ class GLiNER2API:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        overlap_policy: str | None = None,
+    ) -> dict[str, Any]:
         return self.batch_extract_relations_long(
             [text],
             relation_types,
@@ -1069,10 +1069,8 @@ class GLiNER2API:
 
     def batch_extract_relations_long(
         self,
-        texts: List[str],
-        relation_types: Union[
-            str, List[str], Dict[str, Union[str, Dict]]
-        ],
+        texts: list[str],
+        relation_types: str | list[str] | dict[str, str | dict],
         batch_size: int = 8,
         threshold: float = 0.5,
         num_workers: int = 0,
@@ -1081,8 +1079,8 @@ class GLiNER2API:
         include_spans: bool = False,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
+        overlap_policy: str | None = None,
+    ) -> list[dict[str, Any]]:
         if not format_results:
             raise ValueError(
                 "batch_extract_relations_long currently requires format_results=True"
@@ -1128,12 +1126,12 @@ class GLiNER2API:
     def extract(
         self,
         text: str,
-        schema: Union[SchemaAPI, Dict[str, Any]],
+        schema: SchemaAPI | dict[str, Any],
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Extract information from text using a schema."""
         schema_dict = self._schema_dict(schema)
         if not any(key in schema_dict for key in [
@@ -1147,14 +1145,14 @@ class GLiNER2API:
 
     def batch_extract(
         self,
-        texts: List[str],
-        schemas: Union[SchemaAPI, List[SchemaAPI], Dict[str, Any], List[Dict[str, Any]]],
+        texts: list[str],
+        schemas: SchemaAPI | list[SchemaAPI] | dict[str, Any] | list[dict[str, Any]],
         batch_size: int = 8,
         threshold: float = 0.5,
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Extract information from multiple texts."""
         if not texts:
             return []
@@ -1171,8 +1169,8 @@ class GLiNER2API:
                 UserWarning,
                 stacklevel=2,
             )
-            results: List[Dict[str, Any]] = []
-            for index, (text, schema) in enumerate(zip(texts, schemas)):
+            results: list[dict[str, Any]] = []
+            for index, (text, schema) in enumerate(zip(texts, schemas, strict=True)):
                 try:
                     results.append(
                         self.extract(
@@ -1225,7 +1223,7 @@ class GLiNER2API:
         return labels
 
     @staticmethod
-    def _normalize_entity_chunk_result(result: Any) -> Dict[str, Any]:
+    def _normalize_entity_chunk_result(result: Any) -> dict[str, Any]:
         if isinstance(result, dict) and "entities" in result:
             return result
         if isinstance(result, dict):
@@ -1236,25 +1234,25 @@ class GLiNER2API:
 
     def _merge_long_batch(
         self,
-        texts: List[str],
-        chunks_by_document: List[List[Any]],
-        chunk_results: List[Any],
+        texts: list[str],
+        chunks_by_document: list[list[Any]],
+        chunk_results: list[Any],
         *,
         include_confidence: bool,
         include_spans: bool,
-        overlap_policy: Optional[str],
-        scalar_labels_by_document: Optional[List[set[str]]] = None,
+        overlap_policy: str | None,
+        scalar_labels_by_document: list[set[str]] | None = None,
         normalize_result=None,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         normalizer = normalize_result or (lambda result: result)
         normalized = [normalizer(result) for result in chunk_results]
-        merged: List[Dict[str, Any]] = []
+        merged: list[dict[str, Any]] = []
         offset = 0
         scalar_labels_by_document = scalar_labels_by_document or [
             set() for _ in texts
         ]
         for text, chunks, scalar_labels in zip(
-            texts, chunks_by_document, scalar_labels_by_document
+            texts, chunks_by_document, scalar_labels_by_document, strict=True
         ):
             end = offset + len(chunks)
             merged.append(
@@ -1273,17 +1271,17 @@ class GLiNER2API:
 
     def _run_long_batch(
         self,
-        texts: List[str],
+        texts: list[str],
         request_chunks,
         *,
         chunk_size: int,
         chunk_overlap: int,
         include_confidence: bool,
         include_spans: bool,
-        overlap_policy: Optional[str],
-        scalar_labels_by_document: Optional[List[set[str]]] = None,
+        overlap_policy: str | None,
+        scalar_labels_by_document: list[set[str]] | None = None,
         normalize_result=None,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         chunks_by_document = [
             split_text_into_chunks(
                 text,
@@ -1347,7 +1345,7 @@ class GLiNER2API:
     def extract_long(
         self,
         text: str,
-        schema: Union[SchemaAPI, Dict[str, Any]],
+        schema: SchemaAPI | dict[str, Any],
         threshold: float = 0.5,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
@@ -1356,8 +1354,8 @@ class GLiNER2API:
         format_results: bool = True,
         include_confidence: bool = False,
         include_spans: bool = False,
-        overlap_policy: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        overlap_policy: str | None = None,
+    ) -> dict[str, Any]:
         """Extract a long document using local chunking and offset merging."""
         return self.batch_extract_long(
             [text],
@@ -1375,13 +1373,8 @@ class GLiNER2API:
 
     def batch_extract_long(
         self,
-        texts: List[str],
-        schemas: Union[
-            SchemaAPI,
-            List[SchemaAPI],
-            Dict[str, Any],
-            List[Dict[str, Any]],
-        ],
+        texts: list[str],
+        schemas: SchemaAPI | list[SchemaAPI] | dict[str, Any] | list[dict[str, Any]],
         batch_size: int = 8,
         threshold: float = 0.5,
         num_workers: int = 0,
@@ -1390,8 +1383,8 @@ class GLiNER2API:
         include_spans: bool = False,
         chunk_size: int = 384,
         chunk_overlap: int = 64,
-        overlap_policy: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
+        overlap_policy: str | None = None,
+    ) -> list[dict[str, Any]]:
         """Batch extract long documents without extending the server protocol."""
         if not format_results:
             raise ValueError("batch_extract_long currently requires format_results=True")
@@ -1417,7 +1410,7 @@ class GLiNER2API:
             if isinstance(schemas, list):
                 chunk_schemas = [
                     schema
-                    for schema, chunks in zip(schema_list, chunks_by_document)
+                    for schema, chunks in zip(schema_list, chunks_by_document, strict=True)
                     for _ in chunks
                 ]
                 return self.batch_extract(

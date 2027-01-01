@@ -17,7 +17,7 @@ def test_count_embed_forward_batched_matches_single(cls):
     stacked = torch.stack(batch, dim=0)
     with torch.inference_mode():
         batched = mod.forward_batched(stacked, max(counts))
-        for i, (emb, c) in enumerate(zip(batch, counts)):
+        for i, (emb, c) in enumerate(zip(batch, counts, strict=True)):
             single = mod(emb, c)
             torch.testing.assert_close(batched[i, :c], single, rtol=1e-5, atol=1e-5)
             # Entity count=1 short-circuit parity
@@ -36,7 +36,7 @@ def test_span_marker_score_queries_packed_matches_padded():
     max_q = max(q_counts)
     padded_t = torch.zeros(len(lengths), max_l, 32)
     padded_q = torch.zeros(len(lengths), max_q, 32)
-    for i, (t, q) in enumerate(zip(tokens, queries)):
+    for i, (t, q) in enumerate(zip(tokens, queries, strict=True)):
         padded_t[i, : lengths[i]] = t
         padded_q[i, : q_counts[i]] = q
 
@@ -47,7 +47,7 @@ def test_span_marker_score_queries_packed_matches_padded():
         packed = layer.score_queries_packed(tokens, queries, mask_invalid=True)
 
     assert len(packed) == len(lengths)
-    for i, (tl, ql) in enumerate(zip(lengths, q_counts)):
+    for i, (tl, ql) in enumerate(zip(lengths, q_counts, strict=True)):
         torch.testing.assert_close(
             packed[i], ref[i, :ql, :tl, :], rtol=1e-5, atol=1e-5, equal_nan=False
         )

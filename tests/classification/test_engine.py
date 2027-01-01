@@ -13,7 +13,6 @@ from gliner2.classification.engine import ClassificationConfig, Classifier
 from gliner2.classification.errors import InfeasibleError, SchemaError
 from gliner2.classification.schema import ClassificationSchema
 
-
 TASKS = [("sentiment", ["pos", "neu", "neg"])]
 LOGITS = {"sentiment": {"pos": 2.0, "neu": 0.0, "neg": -1.0}}
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import List, Sequence
-
 import torch
 
 from gliner2.models.boundary.records import (
@@ -29,7 +27,7 @@ def _train_set_decoder(decoder, field_query, field_states, gold, steps=600, lr=5
         obj_target = torch.zeros_like(obj)
         obj_target[row] = 1.0
         loss = bce(obj, obj_target)
-        for i, g in zip(row.tolist(), col.tolist()):
+        for i, g in zip(row.tolist(), col.tolist(), strict=True):
             for f, cidx in enumerate(gold[g]):
                 if cidx is not None and cidx >= 0:
                     loss = loss + ce(ptr[i, f].unsqueeze(0), torch.tensor([cidx]))

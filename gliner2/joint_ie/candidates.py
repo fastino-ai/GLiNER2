@@ -7,10 +7,11 @@ performs no overlap suppression: global constraints belong in the optimizer.
 from __future__ import annotations
 
 import math
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from itertools import product
-from typing import Any, Dict, Hashable, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any
 
 
 class CandidateSource(str, Enum):
@@ -63,11 +64,11 @@ def sigmoid(value: float) -> float:
     return z / (1.0 + z)
 
 
-def _shape(value: Any) -> Tuple[int, ...]:
+def _shape(value: Any) -> tuple[int, ...]:
     shape = getattr(value, "shape", None)
     if shape is not None:
         return tuple(int(v) for v in shape)
-    result: List[int] = []
+    result: list[int] = []
     current = value
     while isinstance(current, (list, tuple)):
         result.append(len(current))
@@ -85,9 +86,9 @@ class NodeCandidate:
     start: int
     end: int
     score: float
-    probability: Optional[float] = None
+    probability: float | None = None
     source: CandidateSource = CandidateSource.ENTITY
-    candidate_id: Optional[Hashable] = None
+    candidate_id: Hashable | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict, compare=False, hash=False)
 
     def __post_init__(self) -> None:
@@ -101,7 +102,7 @@ class NodeCandidate:
             object.__setattr__(self, "candidate_id", self.key)
 
     @property
-    def key(self) -> Tuple[str, int, int]:
+    def key(self) -> tuple[str, int, int]:
         return (self.entity_type, self.start, self.end)
 
     @property
@@ -117,16 +118,16 @@ class EdgeCandidate:
     head: Hashable
     tail: Hashable
     score: float
-    head_probability: Optional[float] = None
-    tail_probability: Optional[float] = None
-    head_entity_probability: Optional[float] = None
-    tail_entity_probability: Optional[float] = None
-    count_probability: Optional[float] = None
+    head_probability: float | None = None
+    tail_probability: float | None = None
+    head_entity_probability: float | None = None
+    tail_entity_probability: float | None = None
+    count_probability: float | None = None
     derived: bool = False
-    slot: Optional[Hashable] = None
-    hypothesis: Optional[Hashable] = None
-    count_alternative: Optional[Hashable] = None
-    candidate_id: Optional[Hashable] = None
+    slot: Hashable | None = None
+    hypothesis: Hashable | None = None
+    count_alternative: Hashable | None = None
+    candidate_id: Hashable | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict, compare=False, hash=False)
 
     def __post_init__(self) -> None:
@@ -134,7 +135,7 @@ class EdgeCandidate:
             object.__setattr__(self, "candidate_id", self.key)
 
     @property
-    def key(self) -> Tuple[Any, ...]:
+    def key(self) -> tuple[Any, ...]:
         return (self.relation_type, self.head, self.tail, self.slot, self.count_alternative)
 
     @property
@@ -142,7 +143,7 @@ class EdgeCandidate:
         return self.score
 
     @property
-    def exclusion_keys(self) -> Tuple[Hashable, ...]:
+    def exclusion_keys(self) -> tuple[Hashable, ...]:
         """Exact resources consumed by this edge.
 
         Slot use is scoped to a count alternative. Count-choice compatibility is
@@ -153,7 +154,7 @@ class EdgeCandidate:
         return (("slot", self.hypothesis, self.count_alternative, self.slot),)
 
     @property
-    def count_choice(self) -> Optional[Tuple[Hashable, Hashable]]:
+    def count_choice(self) -> tuple[Hashable, Hashable] | None:
         if self.count_alternative is None or self.hypothesis is None:
             return None
         return (self.hypothesis, self.count_alternative)
@@ -167,19 +168,19 @@ class RelationHypothesis:
     role_logits: Any
     head_types: Sequence[str]
     tail_types: Sequence[str]
-    threshold: Optional[float] = None
-    candidate_threshold: Optional[float] = None
+    threshold: float | None = None
+    candidate_threshold: float | None = None
     count_probability: float = 1.0
     count_utility: float = 0.0
-    count_alternative: Optional[Hashable] = None
-    hypothesis_id: Optional[Hashable] = None
+    count_alternative: Hashable | None = None
+    hypothesis_id: Hashable | None = None
 
 
 @dataclass(frozen=True)
 class JointProblem:
-    nodes: Tuple[NodeCandidate, ...]
-    edges: Tuple[EdgeCandidate, ...]
-    constraints: Tuple[Any, ...] = ()
+    nodes: tuple[NodeCandidate, ...]
+    edges: tuple[EdgeCandidate, ...]
+    constraints: tuple[Any, ...] = ()
 
     def __post_init__(self) -> None:
         ids = [node.candidate_id for node in self.nodes]
@@ -191,7 +192,7 @@ class JointProblem:
                 raise ValueError("edge endpoints must refer to nodes in the problem")
 
     @property
-    def node_by_id(self) -> Dict[Hashable, NodeCandidate]:
+    def node_by_id(self) -> dict[Hashable, NodeCandidate]:
         return {node.candidate_id: node for node in self.nodes}
 
 
@@ -214,12 +215,12 @@ class CandidateBuilder:
         entity_weight: float = 1.0,
         role_weight: float = 1.0,
         count_weight: float = 1.0,
-        entity_threshold: Optional[float] = None,
-        max_nodes_per_type: Optional[int] = None,
-        relation_role_cap: Optional[int] = None,
+        entity_threshold: float | None = None,
+        max_nodes_per_type: int | None = None,
+        relation_role_cap: int | None = None,
         relation_pair_cap: int = 128,
         max_edges_per_type: int = 256,
-        rescue_per_role: Optional[int] = None,
+        rescue_per_role: int | None = None,
     ) -> None:
         max_nodes_per_type = top_k_entities if max_nodes_per_type is None else max_nodes_per_type
         relation_role_cap = top_k_roles if relation_role_cap is None else relation_role_cap
@@ -241,7 +242,7 @@ class CandidateBuilder:
         self.rescue_per_role = relation_role_cap if rescue_per_role is None else rescue_per_role
 
     @staticmethod
-    def _span_entries(lattice: Any) -> List[Tuple[float, int, int]]:
+    def _span_entries(lattice: Any) -> list[tuple[float, int, int]]:
         shape = _shape(lattice)
         if len(shape) != 2:
             raise ValueError(f"span lattice must have shape [L, W], got {shape}")
@@ -255,12 +256,12 @@ class CandidateBuilder:
         return entries
 
     @staticmethod
-    def _node_rank(node: NodeCandidate) -> Tuple[Any, ...]:
+    def _node_rank(node: NodeCandidate) -> tuple[Any, ...]:
         source_rank = 0 if node.source == CandidateSource.ENTITY else 1
         return (-node.score, node.start, node.end, node.entity_type, source_rank)
 
     @staticmethod
-    def _edge_rank(edge: EdgeCandidate) -> Tuple[Any, ...]:
+    def _edge_rank(edge: EdgeCandidate) -> tuple[Any, ...]:
         return (-edge.score, str(edge.hypothesis), str(edge.slot), str(edge.count_alternative),
                 str(edge.head), str(edge.tail), edge.relation_type)
 
@@ -270,9 +271,9 @@ class CandidateBuilder:
         entity_types: Sequence[str],
         relation_hypotheses: Sequence[RelationHypothesis | Mapping[str, Any]] = (),
         *,
-        entity_thresholds: Optional[Mapping[str, Optional[float]]] = None,
-        entity_candidate_thresholds: Optional[Mapping[str, Optional[float]]] = None,
-        entity_max_candidates: Optional[Mapping[str, int]] = None,
+        entity_thresholds: Mapping[str, float | None] | None = None,
+        entity_candidate_thresholds: Mapping[str, float | None] | None = None,
+        entity_max_candidates: Mapping[str, int] | None = None,
         constraints: Iterable[Any] = (),
     ) -> JointProblem:
         shape = _shape(entity_logits)
@@ -284,15 +285,15 @@ class CandidateBuilder:
         thresholds = dict(entity_thresholds or {})
         candidate_thresholds = dict(entity_candidate_thresholds or {})
         maxima = dict(entity_max_candidates or {})
-        node_map: Dict[Tuple[str, int, int], NodeCandidate] = {}
-        raw_entity_scores: Dict[Tuple[str, int, int], float] = {}
+        node_map: dict[tuple[str, int, int], NodeCandidate] = {}
+        raw_entity_scores: dict[tuple[str, int, int], float] = {}
 
         for type_index, entity_type in enumerate(entity_types):
             threshold = thresholds.get(entity_type) or 0.5
             candidate_threshold = candidate_thresholds.get(entity_type)
             if candidate_threshold is None:
                 candidate_threshold = self.entity_threshold
-            candidates: List[NodeCandidate] = []
+            candidates: list[NodeCandidate] = []
             for raw, start, end in self._span_entries(entity_logits[type_index]):
                 if not math.isfinite(raw):
                     continue
@@ -304,7 +305,7 @@ class CandidateBuilder:
             for node in sorted(candidates, key=self._node_rank)[:maxima.get(entity_type, self.max_nodes_per_type)]:
                 node_map[node.key] = node
 
-        edge_groups: Dict[str, List[EdgeCandidate]] = {}
+        edge_groups: dict[str, list[EdgeCandidate]] = {}
         for index, value in enumerate(relation_hypotheses):
             hypothesis = value if isinstance(value, RelationHypothesis) else RelationHypothesis(**value)
             role_shape = _shape(hypothesis.role_logits)
@@ -321,14 +322,14 @@ class CandidateBuilder:
                 candidate_threshold = self.relation_role_threshold
             relation_offset = probability_to_logit(final_threshold)
             for count_slot in range(role_shape[0]):
-                role_options: List[List[Tuple[float, int, int]]] = []
+                role_options: list[list[tuple[float, int, int]]] = []
                 for role in range(2):
                     entries = [(raw, start, end) for raw, start, end in self._span_entries(hypothesis.role_logits[count_slot][role])
                                if math.isfinite(raw) and sigmoid(raw) >= candidate_threshold]
                     entries.sort(key=lambda item: (-item[0], item[1], item[2]))
                     role_options.append(entries[:self.relation_role_cap])
 
-                typed_roles: List[List[Tuple[float, NodeCandidate]]] = [[], []]
+                typed_roles: list[list[tuple[float, NodeCandidate]]] = [[], []]
                 for role, types in enumerate((hypothesis.head_types, hypothesis.tail_types)):
                     rescued = 0
                     for raw_role_score, start, end in role_options[role]:
@@ -347,7 +348,7 @@ class CandidateBuilder:
                                 rescued += 1
                             typed_roles[role].append(((raw_role_score - relation_offset) * self.role_weight, node, sigmoid(raw_role_score)))
 
-                pairs: List[Tuple[float, NodeCandidate, NodeCandidate]] = []
+                pairs: list[tuple[float, NodeCandidate, NodeCandidate]] = []
                 for (head_score, head, head_prob), (tail_score, tail, tail_prob) in product(*typed_roles):
                     pairs.append((head_score + tail_score + hypothesis.count_utility * self.count_weight, head, tail, head_prob, tail_prob))
                 pairs.sort(key=lambda item: (-item[0], str(item[1].candidate_id), str(item[2].candidate_id)))
@@ -366,9 +367,9 @@ class CandidateBuilder:
                     ))
 
         # Collapse duplicates before caps. Equal-score ties are resolved by rank.
-        edges: List[EdgeCandidate] = []
+        edges: list[EdgeCandidate] = []
         for relation_type in sorted(edge_groups):
-            unique: Dict[Tuple[Any, ...], EdgeCandidate] = {}
+            unique: dict[tuple[Any, ...], EdgeCandidate] = {}
             for edge in sorted(edge_groups[relation_type], key=self._edge_rank):
                 previous = unique.get(edge.key)
                 if previous is None or edge.score > previous.score:

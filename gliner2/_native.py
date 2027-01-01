@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import os
 import unicodedata
-from typing import Any, Optional
+from typing import Any
 
 
-def _load_fast_core() -> Optional[Any]:
+def _load_fast_core() -> Any | None:
     if os.environ.get("GLINER2_DISABLE_CPP", "").strip().lower() in ("1", "true", "yes"):
         return None
     try:
@@ -23,7 +23,7 @@ def _load_fast_core() -> Optional[Any]:
     return _fast_core
 
 
-FAST_CORE: Optional[Any] = _load_fast_core()
+FAST_CORE: Any | None = _load_fast_core()
 
 # Whitespace word splitting relies on Unicode combining-mark tables; only use
 # the C++ whitespace splitter when the compiled table matches Python's Unicode

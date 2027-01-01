@@ -5,13 +5,13 @@ from __future__ import annotations
 import torch
 
 from gliner2.models.base import QueryLayout, QuerySpec
-from gliner2.models.outputs import CandidateTensorBatch
 from gliner2.models.boundary.relations import (
     RelationProposalSettings,
     RelationTypeSpec,
     SparseRelationScorer,
     TypedRelationPairGenerator,
 )
+from gliner2.models.outputs import CandidateTensorBatch
 
 
 def _layout(role_names):
@@ -93,7 +93,7 @@ def test_sparse_relation_scorer_overfits_gold_pairs():
     # Gold: (person 0,1) -> (org 2,3)
     gold = torch.tensor([
         1.0 if (int(hs), int(he), int(ts), int(te)) == (0, 1, 2, 3) else 0.0
-        for hs, he, ts, te in zip(pairs.head_start, pairs.head_end, pairs.tail_start, pairs.tail_end)
+        for hs, he, ts, te in zip(pairs.head_start, pairs.head_end, pairs.tail_start, pairs.tail_end, strict=True)
     ])
 
     scorer = SparseRelationScorer(hidden)

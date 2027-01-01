@@ -13,7 +13,8 @@ import json
 import re
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal, Optional, Pattern, Union
+from re import Pattern
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -21,8 +22,8 @@ from gliner2.inference.schema_model import SchemaInput
 
 
 def _configs_to_builder(
-    value: Union[List[str], Dict[str, Union[str, BaseModel]]],
-) -> Union[List[str], Dict[str, Union[str, Dict[str, Any]]]]:
+    value: list[str] | dict[str, str | BaseModel],
+) -> list[str] | dict[str, str | dict[str, Any]]:
     """Turn validated entity/relation configs into the builder's dict form."""
     if isinstance(value, list):
         return value
@@ -32,7 +33,7 @@ def _configs_to_builder(
     }
 
 
-def _compact_config(config: Dict[str, Any]) -> Union[str, Dict[str, Any]]:
+def _compact_config(config: dict[str, Any]) -> str | dict[str, Any]:
     """Collapse a description-only config to its description string."""
     if set(config) == {"description"}:
         return config["description"]
@@ -94,10 +95,10 @@ class AttributeGroup:
             ambiguity, while keeping returned values unqualified.
     """
 
-    labels: List[str]
+    labels: list[str]
     multi_label: bool = False
     threshold: float = 0.5
-    applies_to: Optional[List[str]] = None
+    applies_to: list[str] | None = None
     qualify_labels: bool = False
 
 
@@ -106,12 +107,12 @@ class StructureBuilder:
 
     def __init__(
         self,
-        schema: "Schema",
+        schema: Schema,
         parent: str,
         *,
-        mode: Optional[str] = None,
-        anchor: Optional[str] = None,
-        occurrence_policy: Optional[str] = None,
+        mode: str | None = None,
+        anchor: str | None = None,
+        occurrence_policy: str | None = None,
     ):
         self.schema = schema
         self.parent = parent
@@ -123,19 +124,19 @@ class StructureBuilder:
         self._mode = mode
         self._anchor = anchor
         self._occurrence_policy = occurrence_policy
-        self._field_records: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+        self._field_records: OrderedDict[str, dict[str, Any]] = OrderedDict()
 
     def field(
         self,
         name: str,
         dtype: Literal["str", "list"] = "list",
-        choices: Optional[List[str]] = None,
-        description: Optional[str] = None,
-        threshold: Optional[float] = None,
-        validators: Optional[List[RegexValidator]] = None,
-        cardinality: Optional[str] = None,
+        choices: list[str] | None = None,
+        description: str | None = None,
+        threshold: float | None = None,
+        validators: list[RegexValidator] | None = None,
+        cardinality: str | None = None,
         exclusive: bool = False,
-    ) -> "StructureBuilder":
+    ) -> StructureBuilder:
         """Add a field to the structure.
 
         ``cardinality`` (``"optional_one" | "required_one" | "zero_or_more" |
@@ -149,7 +150,7 @@ class StructureBuilder:
             self.descriptions[name] = description
 
         if cardinality is not None or exclusive:
-            entry: Dict[str, Any] = {}
+            entry: dict[str, Any] = {}
             if cardinality is not None:
                 entry["cardinality"] = cardinality
             if exclusive:
@@ -203,12 +204,12 @@ class Schema:
         self._field_metadata = {}
         self._entity_metadata = {}
         self._relation_metadata = {}
-        self._record_metadata: Dict[str, Dict[str, Any]] = {}
+        self._record_metadata: dict[str, dict[str, Any]] = {}
         self._field_orders = {}
         self._entity_order = []
         self._relation_order = []
-        self._entity_attribute_groups: Dict[str, AttributeGroup] = {}
-        self._entity_attribute_prompt_labels: Dict[str, str] = {}
+        self._entity_attribute_groups: dict[str, AttributeGroup] = {}
+        self._entity_attribute_prompt_labels: dict[str, str] = {}
         self._entity_attribute_labels = set()
         self._active_builder = None
 
@@ -258,7 +259,7 @@ class Schema:
                 f"structure {parent!r} occurrence_policy must be one of "
                 f"{VALID_OCCURRENCE_POLICIES}, got {occurrence_policy!r}"
             )
-        entry: Dict[str, Any] = {"mode": mode}
+        entry: dict[str, Any] = {"mode": mode}
         if anchor is not None:
             entry["anchor"] = anchor
         if occurrence_policy is not None:
@@ -271,9 +272,9 @@ class Schema:
         self,
         name: str,
         *,
-        mode: Optional[str] = None,
-        anchor: Optional[str] = None,
-        occurrence_policy: Optional[str] = None,
+        mode: str | None = None,
+        anchor: str | None = None,
+        occurrence_policy: str | None = None,
     ) -> StructureBuilder:
         """Start building a structure schema.
 
@@ -291,12 +292,12 @@ class Schema:
     def classification(
         self,
         task: str,
-        labels: Union[List[str], Dict[str, str]],
+        labels: list[str] | dict[str, str],
         multi_label: bool = False,
         cls_threshold: float = 0.5,
-        top_k: Optional[int] = None,
+        top_k: int | None = None,
         **kwargs,
-    ) -> "Schema":
+    ) -> Schema:
         """Add classification task.
 
         Args:
@@ -342,11 +343,11 @@ class Schema:
 
     def entities(
         self,
-        entity_types: Union[str, List[str], Dict[str, Union[str, Dict]]],
+        entity_types: str | list[str] | dict[str, str | dict],
         dtype: Literal["str", "list"] = "list",
-        threshold: Optional[float] = None,
-        validators: Optional[List[RegexValidator]] = None,
-    ) -> "Schema":
+        threshold: float | None = None,
+        validators: list[RegexValidator] | None = None,
+    ) -> Schema:
         """Add entity extraction task."""
         if self._active_builder:
             self._active_builder._auto_finish()
@@ -371,7 +372,7 @@ class Schema:
 
         return self
 
-    def entity_attributes(self, groups: Dict[str, AttributeGroup]) -> "Schema":
+    def entity_attributes(self, groups: dict[str, AttributeGroup]) -> Schema:
         """Attach attribute groups to entities declared by this schema.
 
         Model-facing attribute labels are added to the internal entity schema, but
@@ -385,7 +386,7 @@ class Schema:
 
         groups = groups or {}
         reserved = {"text", "confidence", "start", "end"}
-        seen: Dict[str, str] = {}
+        seen: dict[str, str] = {}
         content_entities = set(self._entity_order)
         for group_name, group in groups.items():
             if not isinstance(group, AttributeGroup):
@@ -468,9 +469,9 @@ class Schema:
 
     def relations(
         self,
-        relation_types: Union[str, List[str], Dict[str, Union[str, Dict]]],
-        threshold: Optional[float] = None,
-    ) -> "Schema":
+        relation_types: str | list[str] | dict[str, str | dict],
+        threshold: float | None = None,
+    ) -> Schema:
         """Add relation extraction task."""
         if self._active_builder:
             self._active_builder._auto_finish()
@@ -507,7 +508,7 @@ class Schema:
 
         return self
 
-    def build(self) -> Dict[str, Any]:
+    def build(self) -> dict[str, Any]:
         """Build final schema dictionary."""
         if self._active_builder:
             self._active_builder._auto_finish()
@@ -517,7 +518,7 @@ class Schema:
         return self.schema
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "Schema":
+    def from_dict(cls, data: dict[str, Any]) -> Schema:
         """Create a Schema from a dictionary.
 
         Args:
@@ -603,7 +604,7 @@ class Schema:
         return schema
 
     @classmethod
-    def from_json(cls, json_str: str) -> "Schema":
+    def from_json(cls, json_str: str) -> Schema:
         """Create a Schema from a JSON string.
 
         Args:
@@ -630,7 +631,7 @@ class Schema:
         data = json.loads(json_str)
         return cls.from_dict(data)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert schema to user-friendly dictionary format.
 
         Returns:
@@ -669,7 +670,7 @@ class Schema:
         if self._entity_attribute_groups:
             result["entity_attributes"] = {}
             for group_name, group in self._entity_attribute_groups.items():
-                group_def: Dict[str, Any] = {"labels": list(group.labels)}
+                group_def: dict[str, Any] = {"labels": list(group.labels)}
                 if group.multi_label:
                     group_def["multi_label"] = True
                 if group.threshold != 0.5:
@@ -724,7 +725,7 @@ class Schema:
 
                         fields.append(field_def)
 
-                    struct_out: Dict[str, Any] = {"fields": fields}
+                    struct_out: dict[str, Any] = {"fields": fields}
                     rec_meta = self._record_metadata.get(struct_name)
                     if rec_meta:
                         struct_out["mode"] = rec_meta["mode"]

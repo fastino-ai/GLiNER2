@@ -17,7 +17,6 @@ from gliner2.inference.chunking import (
 )
 from gliner2.processing.word_splitter import CharLevelSplitter, WhitespaceTokenSplitter
 
-
 TEXTS = [
     "  hello   world  foo bar baz  ",
     "leading word then   irregular    spacing here",

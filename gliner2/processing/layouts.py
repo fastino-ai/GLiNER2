@@ -8,8 +8,9 @@ single query addressing scheme.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, List, Mapping, Optional
+from typing import Any
 
 from gliner2.models.base import QueryLayout, QuerySpec
 from gliner2.processing.targets import TargetGraph
@@ -21,7 +22,7 @@ class SpanAnnotation:
     label: str
     start: int
     end: int
-    text: Optional[str] = None
+    text: str | None = None
 
     def __post_init__(self) -> None:
         if self.end <= self.start:
@@ -43,7 +44,7 @@ def build_query_layout(schema: Mapping[str, Any]) -> QueryLayout:
     Query ids are assigned in a stable order: entities, then json-structure
     fields, then classifications.
     """
-    queries: List[QuerySpec] = []
+    queries: list[QuerySpec] = []
     qid = 0
     task_index = 0
 

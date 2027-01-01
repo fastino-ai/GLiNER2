@@ -48,7 +48,12 @@ class _Session:
         pass
 
 
-def _client(body={"result": {"canned": True}}, status_code=200):
+_DEFAULT_BODY = object()
+
+
+def _client(body=_DEFAULT_BODY, status_code=200):
+    if body is _DEFAULT_BODY:
+        body = {"result": {"canned": True}}
     client = GLiNER2API(api_key="test-key", api_base_url="https://api.example.test")
     client.session = _Session(body, status_code)
     return client

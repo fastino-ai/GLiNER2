@@ -51,12 +51,12 @@ from __future__ import annotations
 
 import json
 import random
+from collections import Counter
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import (
-    Any, Dict, List, Mapping, Optional, Union, Tuple, Iterator, TYPE_CHECKING
-)
-from collections import Counter
+from typing import TYPE_CHECKING, Any, Union
+
 from tqdm import tqdm
 
 from gliner2.processing.surface import SurfaceSpan
@@ -88,7 +88,7 @@ def _is_locatable(value: Any, text: str) -> bool:
 class DataValidationError(Exception):
     """Raised when training data validation fails."""
 
-    def __init__(self, message: str, errors: List[str] = None):
+    def __init__(self, message: str, errors: list[str] = None):
         super().__init__(message)
         self.errors = errors or []
 
@@ -189,7 +189,7 @@ class DataLoader_Factory:
         shuffle: bool = True,
         seed: int = 42,
         validate: bool = False,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Load data from any supported format; see ``load_indexed``."""
         return DataLoader_Factory.load_indexed(
             data, max_samples=max_samples, shuffle=shuffle, seed=seed, validate=validate
@@ -261,7 +261,7 @@ class DataLoader_Factory:
                 print("Removed invalid records:")
                 
                 # Print first 5 invalid records
-                for idx, (record_idx, record, errors) in enumerate(invalid_info[:5]):
+                for record_idx, _record, errors in invalid_info[:5]:
                     # Print first error for this record
                     error_msg = errors[0] if errors else "Unknown error"
                     print(f"  Record {record_idx}: {error_msg}")
@@ -291,26 +291,26 @@ class DataLoader_Factory:
         return records, sources
     
     @staticmethod
-    def _load_jsonl(path: Union[str, Path]) -> List[Dict]:
+    def _load_jsonl(path: str | Path) -> list[dict]:
         """Load from single JSONL file."""
         path = Path(path)
         if not path.exists():
             raise FileNotFoundError(f"File not found: {path}")
         
         records = []
-        with open(path, 'r', encoding='utf-8') as f:
+        with open(path, encoding='utf-8') as f:
             for line_num, line in enumerate(f, 1):
                 line = line.strip()
                 if line:
                     try:
                         records.append(json.loads(line))
                     except json.JSONDecodeError as e:
-                        raise ValueError(f"Invalid JSON in {path} line {line_num}: {e}")
+                        raise ValueError(f"Invalid JSON in {path} line {line_num}: {e}") from e
         
         return records
     
     @staticmethod
-    def _load_jsonl_list(paths: List[Union[str, Path]]) -> List[Dict]:
+    def _load_jsonl_list(paths: list[str | Path]) -> list[dict]:
         """Load from multiple JSONL files."""
         records = []
         for path in paths:
@@ -318,17 +318,17 @@ class DataLoader_Factory:
         return records
     
     @staticmethod
-    def _load_input_examples(examples: List[InputExample]) -> List[Dict]:
+    def _load_input_examples(examples: list[InputExample]) -> list[dict]:
         """Load from list of InputExample objects."""
         return [ex.to_dict() for ex in examples]
     
     @staticmethod
-    def _load_training_dataset(dataset: TrainingDataset) -> List[Dict]:
+    def _load_training_dataset(dataset: TrainingDataset) -> list[dict]:
         """Load from TrainingDataset object."""
         return dataset.to_records()
     
     @staticmethod
-    def _load_dict_list(dicts: List[Dict]) -> List[Dict]:
+    def _load_dict_list(dicts: list[dict]) -> list[dict]:
         """Load from list of dicts."""
         if not dicts:
             return []
@@ -364,7 +364,7 @@ class DataLoader_Factory:
             )
     
     @staticmethod
-    def _validate_records(records: List[Dict]) -> Tuple[List[int], List[Tuple[int, Dict, List[str]]]]:
+    def _validate_records(records: list[dict]) -> tuple[list[int], list[tuple[int, dict, list[str]]]]:
         """
         Validate and sanitize all records, removing only invalid parts.
         
@@ -412,11 +412,11 @@ class DataLoader_Factory:
 TrainDataInput = Union[
     str,                      # Single JSONL path
     Path,                     # Single JSONL path
-    List[str],                # Multiple JSONL paths
-    List[Path],               # Multiple JSONL paths
-    List[Dict[str, Any]],     # Raw records
+    list[str],                # Multiple JSONL paths
+    list[Path],               # Multiple JSONL paths
+    list[dict[str, Any]],     # Raw records
     'TrainingDataset',        # TrainingDataset (forward reference)
-    'List[InputExample]',     # List of InputExample (forward reference)
+    'list[InputExample]',     # List of InputExample (forward reference)
     'ExtractorDataset',       # Legacy dataset (forward reference)
 ]
 
@@ -448,12 +448,12 @@ class Classification:
         Descriptions for each label.
     """
     task: str
-    labels: List[str]
-    true_label: Union[str, List[str]]
+    labels: list[str]
+    true_label: str | list[str]
     multi_label: bool = False
-    prompt: Optional[str] = None
-    examples: Optional[List[Tuple[str, str]]] = None
-    label_descriptions: Optional[Dict[str, str]] = None
+    prompt: str | None = None
+    examples: list[tuple[str, str]] | None = None
+    label_descriptions: dict[str, str] | None = None
 
     def __post_init__(self):
         if isinstance(self.true_label, str):
@@ -465,7 +465,7 @@ class Classification:
         if len(self._true_label_list) > 1:
             self.multi_label = True
 
-    def validate(self) -> List[str]:
+    def validate(self) -> list[str]:
         """Validate this classification and return list of errors."""
         errors = []
         if not self.task:
@@ -487,7 +487,7 @@ class Classification:
                     errors.append(f"Example {i} for task '{self.task}' must be (input, output) pair")
         return errors
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to training format dictionary."""
         result = {"task": self.task, "labels": self.labels, "true_label": self._true_label_list}
         if self.multi_label:
@@ -514,15 +514,15 @@ class ChoiceField:
         All possible choices.
     """
     value: str
-    choices: List[str]
+    choices: list[str]
 
-    def validate(self, field_name: str) -> List[str]:
+    def validate(self, field_name: str) -> list[str]:
         errors = []
         if self.value not in self.choices:
             errors.append(f"Choice value '{self.value}' not in choices {self.choices} for field '{field_name}'")
         return errors
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {"value": self.value, "choices": self.choices}
 
 
@@ -547,18 +547,18 @@ class Structure:
     >>> struct = Structure("contact", name="John", email="john@example.com")
     """
     struct_name: str
-    _fields: Dict[str, Any] = field(default_factory=dict)
-    descriptions: Optional[Dict[str, str]] = None
+    _fields: dict[str, Any] = field(default_factory=dict)
+    descriptions: dict[str, str] | None = None
 
     def __init__(
         self,
         struct_name: str,
-        _descriptions: Dict[str, str] = None,
+        _descriptions: dict[str, str] = None,
         *,
-        mode: Optional[str] = "natural",
-        anchor: Optional[str] = None,
-        occurrence_policy: Optional[str] = None,
-        _field_values: Optional[Dict[str, Any]] = None,
+        mode: str | None = "natural",
+        anchor: str | None = None,
+        occurrence_policy: str | None = None,
+        _field_values: dict[str, Any] | None = None,
         **fields,
     ):
         self.struct_name = struct_name
@@ -580,11 +580,11 @@ class Structure:
         self.anchor = anchor
         self.occurrence_policy = occurrence_policy
 
-    def get_record_metadata(self) -> Optional[Dict[str, Any]]:
+    def get_record_metadata(self) -> dict[str, Any] | None:
         """Return this structure's record-metadata entry, if any mode is set."""
         if not self.mode:
             return None
-        entry: Dict[str, Any] = {"mode": self.mode}
+        entry: dict[str, Any] = {"mode": self.mode}
         anchor = self.anchor
         if self.mode == "natural" and not anchor:
             # Default anchor = first declared field, in declaration order
@@ -596,7 +596,7 @@ class Structure:
             entry["occurrence_policy"] = self.occurrence_policy
         return {self.struct_name: entry}
 
-    def validate(self, text: str) -> List[str]:
+    def validate(self, text: str) -> list[str]:
         """
         Validate this structure.
         
@@ -637,7 +637,7 @@ class Structure:
                 )
         return errors
 
-    def to_dict(self) -> Dict[str, Dict[str, Any]]:
+    def to_dict(self) -> dict[str, dict[str, Any]]:
         fields_dict = {}
         for field_name, value in self._fields.items():
             if isinstance(value, ChoiceField):
@@ -646,7 +646,7 @@ class Structure:
                 fields_dict[field_name] = value
         return {self.struct_name: fields_dict}
 
-    def get_descriptions(self) -> Optional[Dict[str, Dict[str, str]]]:
+    def get_descriptions(self) -> dict[str, dict[str, str]] | None:
         if self.descriptions:
             return {self.struct_name: self.descriptions}
         return None
@@ -669,9 +669,9 @@ class Relation:
         Custom field names and values (use instead of head/tail).
     """
     name: str
-    head: Optional[str] = None
-    tail: Optional[str] = None
-    _fields: Dict[str, str] = field(default_factory=dict)
+    head: str | None = None
+    tail: str | None = None
+    _fields: dict[str, str] = field(default_factory=dict)
 
     def __init__(self, name: str, head: str = None, tail: str = None, **fields):
         self.name = name
@@ -688,7 +688,7 @@ class Relation:
             if tail is not None:
                 self._fields["tail"] = tail
 
-    def validate(self, text: str) -> List[str]:
+    def validate(self, text: str) -> list[str]:
         """
         Validate this relation.
         
@@ -712,10 +712,10 @@ class Relation:
                 errors.append(f"Relation value '{value}' for '{self.name}.{field_name}' not found in text")
         return errors
 
-    def get_field_names(self) -> List[str]:
+    def get_field_names(self) -> list[str]:
         return list(self._fields.keys())
 
-    def to_dict(self) -> Dict[str, Dict[str, str]]:
+    def to_dict(self) -> dict[str, dict[str, str]]:
         return {self.name: self._fields}
 
 
@@ -754,11 +754,11 @@ class InputExample:
     ... )
     """
     text: str
-    entities: Optional[Dict[str, List[str]]] = None
-    entity_descriptions: Optional[Dict[str, str]] = None
-    classifications: Optional[List[Classification]] = None
-    structures: Optional[List[Structure]] = None
-    relations: Optional[List[Relation]] = None
+    entities: dict[str, list[str]] | None = None
+    entity_descriptions: dict[str, str] | None = None
+    classifications: list[Classification] | None = None
+    structures: list[Structure] | None = None
+    relations: list[Relation] | None = None
 
     def __post_init__(self):
         if self.entities is None:
@@ -774,7 +774,7 @@ class InputExample:
             if undeclared:
                 self.entities = {**self.entities, **{t: [] for t in undeclared}}
 
-    def validate(self) -> List[str]:
+    def validate(self) -> list[str]:
         """
         Validate this example.
         
@@ -825,7 +825,7 @@ class InputExample:
         """Check if this example is valid."""
         return len(self.validate()) == 0
 
-    def sanitize(self) -> Tuple[List[str], bool]:
+    def sanitize(self) -> tuple[list[str], bool]:
         """
         Remove invalid parts from this example, keeping only valid content.
         Mutates self in-place.
@@ -1000,7 +1000,7 @@ class InputExample:
         
         return warnings, True
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to GLiNER2 training format."""
         output = {}
         if self.entities:
@@ -1012,7 +1012,7 @@ class InputExample:
         if self.structures:
             output["json_structures"] = [struct.to_dict() for struct in self.structures]
             all_descriptions = {}
-            record_metadata: Dict[str, Any] = {}
+            record_metadata: dict[str, Any] = {}
             for struct in self.structures:
                 desc = struct.get_descriptions()
                 if desc:
@@ -1032,7 +1032,7 @@ class InputExample:
         return json.dumps(self.to_dict(), ensure_ascii=False)
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> 'InputExample':
+    def from_dict(cls, data: dict[str, Any]) -> InputExample:
         """Create InputExample from training format dictionary."""
         text = data["input"]
         output = data["output"]
@@ -1091,7 +1091,7 @@ class InputExample:
         )
 
     @classmethod
-    def from_json(cls, json_str: str) -> 'InputExample':
+    def from_json(cls, json_str: str) -> InputExample:
         return cls.from_dict(json.loads(json_str))
 
 
@@ -1121,8 +1121,8 @@ class TrainingDataset:
     >>> dataset = TrainingDataset.load(["train1.jsonl", "train2.jsonl"])
     """
 
-    def __init__(self, examples: List[InputExample] = None):
-        self.examples: List[InputExample] = examples or []
+    def __init__(self, examples: list[InputExample] = None):
+        self.examples: list[InputExample] = examples or []
 
     def __len__(self) -> int:
         return len(self.examples)
@@ -1133,15 +1133,15 @@ class TrainingDataset:
     def __iter__(self) -> Iterator[InputExample]:
         return iter(self.examples)
 
-    def add(self, example: InputExample) -> 'TrainingDataset':
+    def add(self, example: InputExample) -> TrainingDataset:
         self.examples.append(example)
         return self
 
-    def add_many(self, examples: List[InputExample]) -> 'TrainingDataset':
+    def add_many(self, examples: list[InputExample]) -> TrainingDataset:
         self.examples.extend(examples)
         return self
 
-    def validate(self, raise_on_error: bool = True) -> Dict[str, Any]:
+    def validate(self, raise_on_error: bool = True) -> dict[str, Any]:
         """
         Validate all examples in the dataset.
         
@@ -1185,10 +1185,10 @@ class TrainingDataset:
 
         return report
 
-    def validate_relation_consistency(self) -> List[str]:
+    def validate_relation_consistency(self) -> list[str]:
         """Validate that relation field structures are consistent across the dataset."""
         errors = []
-        relation_fields: Dict[str, Tuple[int, Tuple[str, ...]]] = {}
+        relation_fields: dict[str, tuple[int, tuple[str, ...]]] = {}
 
         for i, example in enumerate(self.examples):
             for rel in example.relations:
@@ -1201,7 +1201,7 @@ class TrainingDataset:
                     relation_fields[rel.name] = (i, field_names)
         return errors
 
-    def stats(self) -> Dict[str, Any]:
+    def stats(self) -> dict[str, Any]:
         """Get statistics about the dataset."""
         stats = {
             "total_examples": len(self.examples),
@@ -1314,11 +1314,11 @@ class TrainingDataset:
     def to_jsonl(self) -> str:
         return "\n".join(example.to_json() for example in self.examples)
 
-    def to_records(self) -> List[Dict[str, Any]]:
+    def to_records(self) -> list[dict[str, Any]]:
         """Convert to list of record dicts for trainer."""
         return [ex.to_dict() for ex in self.examples]
 
-    def save(self, path: Union[str, Path], validate_first: bool = True):
+    def save(self, path: str | Path, validate_first: bool = True):
         """Save dataset to JSONL file."""
         if validate_first:
             self.validate()
@@ -1332,11 +1332,11 @@ class TrainingDataset:
     @classmethod
     def load(
         cls,
-        paths: Union[str, Path, List[Union[str, Path]]],
+        paths: str | Path | list[str | Path],
         shuffle: bool = False,
         seed: int = 42,
         on_error: str = "raise",
-    ) -> 'TrainingDataset':
+    ) -> TrainingDataset:
         """
         Load dataset from JSONL file(s).
 
@@ -1363,10 +1363,10 @@ class TrainingDataset:
             paths = [paths]
 
         examples = []
-        skipped_lines: List[str] = []
+        skipped_lines: list[str] = []
         for path in paths:
             path = Path(path)
-            with open(path, 'r', encoding='utf-8') as f:
+            with open(path, encoding='utf-8') as f:
                 for line_num, line in enumerate(f, 1):
                     line = line.strip()
                     if line:
@@ -1376,12 +1376,12 @@ class TrainingDataset:
                         except json.JSONDecodeError as e:
                             message = f"Invalid JSON in {path} line {line_num}: {e}"
                             if on_error == "raise":
-                                raise ValueError(message)
+                                raise ValueError(message) from e
                             skipped_lines.append(message)
                         except Exception as e:
                             message = f"Error parsing {path} line {line_num}: {e}"
                             if on_error == "raise":
-                                raise ValueError(message)
+                                raise ValueError(message) from e
                             skipped_lines.append(message)
             print(f"Loaded {len(examples)} examples from {path}")
 
@@ -1396,13 +1396,13 @@ class TrainingDataset:
         return dataset
 
     @classmethod
-    def from_records(cls, records: List[Dict[str, Any]]) -> 'TrainingDataset':
+    def from_records(cls, records: list[dict[str, Any]]) -> TrainingDataset:
         """Create dataset from list of record dicts."""
         examples = [InputExample.from_dict(r) for r in records]
         return cls(examples)
 
     def split(self, train_ratio: float = 0.8, val_ratio: float = 0.1, test_ratio: float = 0.1,
-              shuffle: bool = True, seed: int = 42) -> Tuple['TrainingDataset', 'TrainingDataset', 'TrainingDataset']:
+              shuffle: bool = True, seed: int = 42) -> tuple[TrainingDataset, TrainingDataset, TrainingDataset]:
         """Split dataset into train/val/test sets."""
         if abs(train_ratio + val_ratio + test_ratio - 1.0) > 1e-6:
             raise ValueError("Ratios must sum to 1.0")
@@ -1422,23 +1422,23 @@ class TrainingDataset:
             TrainingDataset([self.examples[i] for i in indices[val_end:]])
         )
 
-    def filter(self, predicate) -> 'TrainingDataset':
+    def filter(self, predicate) -> TrainingDataset:
         """Filter examples based on a predicate function."""
         return TrainingDataset([ex for ex in self.examples if predicate(ex)])
 
-    def sample(self, n: int, seed: int = 42) -> 'TrainingDataset':
+    def sample(self, n: int, seed: int = 42) -> TrainingDataset:
         """Random sample of examples."""
         random.seed(seed)
         return TrainingDataset(random.sample(self.examples, min(n, len(self.examples))))
 
 
 # Convenience functions
-def create_entity_example(text: str, entities: Dict[str, List[str]], descriptions: Dict[str, str] = None) -> InputExample:
+def create_entity_example(text: str, entities: dict[str, list[str]], descriptions: dict[str, str] = None) -> InputExample:
     """Create an entity extraction example."""
     return InputExample(text=text, entities=entities, entity_descriptions=descriptions)
 
 
-def create_classification_example(text: str, task: str, labels: List[str], true_label: Union[str, List[str]],
+def create_classification_example(text: str, task: str, labels: list[str], true_label: str | list[str],
                                    multi_label: bool = False, **kwargs) -> InputExample:
     """Create a classification example."""
     return InputExample(text=text, classifications=[Classification(task=task, labels=labels, true_label=true_label, multi_label=multi_label, **kwargs)])

@@ -37,8 +37,8 @@ def shift_left_with_bos(text_states: torch.Tensor, bos_state: torch.Tensor) -> t
     Returns:
         [B, L + 1, H]
     """
-    b, l, h = text_states.shape
-    out = torch.empty(b, l + 1, h, dtype=text_states.dtype, device=text_states.device)
+    b, seq_len, h = text_states.shape
+    out = torch.empty(b, seq_len + 1, h, dtype=text_states.dtype, device=text_states.device)
     out[:, 0] = bos_state.to(text_states.dtype)
     out[:, 1:] = text_states
     return out
@@ -60,13 +60,13 @@ def shift_right_with_eos(
     Returns:
         [B, L + 1, H]
     """
-    b, l, h = text_states.shape
-    out = torch.empty(b, l + 1, h, dtype=text_states.dtype, device=text_states.device)
-    out[:, :l] = text_states
-    out[:, l] = eos_state.to(text_states.dtype)
+    b, seq_len, h = text_states.shape
+    out = torch.empty(b, seq_len + 1, h, dtype=text_states.dtype, device=text_states.device)
+    out[:, :seq_len] = text_states
+    out[:, seq_len] = eos_state.to(text_states.dtype)
     # Place EOS at each sample's final boundary index n_b.
     eos = eos_state.to(text_states.dtype).view(1, h).expand(b, h)
-    out[torch.arange(b, device=text_states.device), text_lengths.clamp(max=l)] = eos
+    out[torch.arange(b, device=text_states.device), text_lengths.clamp(max=seq_len)] = eos
     return out
 
 
@@ -183,7 +183,7 @@ class BoundaryEncoder(nn.Module):
         nn.init.normal_(self.eos_state, std=0.02)
 
     def forward(self, text_states: torch.Tensor, text_mask: torch.BoolTensor) -> BoundaryEncoding:
-        b, l, h = text_states.shape
+        b, seq_len, h = text_states.shape
         text_lengths = text_mask.sum(dim=1).long()  # [B]
 
         left = shift_left_with_bos(text_states, self.bos_state)     # [B, L+1, H]
@@ -194,7 +194,7 @@ class BoundaryEncoder(nn.Module):
         states = self.output_projection(torch.cat([left_p, right_p], dim=-1))
         states = self.layer_norm(states)
         states = self.dropout(states)
-        mask = build_boundary_mask(text_lengths, l)  # [B, L+1]
+        mask = build_boundary_mask(text_lengths, seq_len)  # [B, L+1]
         for block in self.attention_blocks:
             states = block(states, mask)
         for block in self.refinement_blocks:

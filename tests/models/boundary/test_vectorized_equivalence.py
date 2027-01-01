@@ -67,7 +67,7 @@ def test_assemble_candidates_matches_reference(seed, with_gold):
         starts, ends, scores, valid & (ends > starts), query_mask,
         capacity, n, gold, gold_mask,
     )
-    assert all(torch.equal(left, right) for left, right in zip(actual, expected))
+    assert all(torch.equal(left, right) for left, right in zip(actual, expected, strict=True))
 
 
 @pytest.mark.parametrize("keep_absent", [False, True])

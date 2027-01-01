@@ -13,7 +13,6 @@ import torch
 
 from gliner2 import GLiNER2
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -100,7 +99,7 @@ class TestEntityExtraction:
         )
 
         assert len(batch_results) == len(single_results)
-        for i, (single, batch) in enumerate(zip(single_results, batch_results)):
+        for i, (single, batch) in enumerate(zip(single_results, batch_results, strict=True)):
             assert single == batch, (
                 f"Sample {i} mismatch:\nsingle={single}\nbatch={batch}"
             )
@@ -120,7 +119,7 @@ class TestEntityExtraction:
         )
 
         assert len(batch_results) == len(single_results)
-        for i, (single, batch) in enumerate(zip(single_results, batch_results)):
+        for i, (single, batch) in enumerate(zip(single_results, batch_results, strict=True)):
             assert single == batch, (
                 f"Sample {i} mismatch with confidence:\nsingle={single}\nbatch={batch}"
             )
@@ -137,7 +136,7 @@ class TestEntityExtraction:
             texts, entity_types, batch_size=len(texts)
         )
 
-        for i, (s, b) in enumerate(zip(single_results, batch_results)):
+        for i, (s, b) in enumerate(zip(single_results, batch_results, strict=True)):
             assert s == b, f"Short text sample {i} mismatch"
 
     def test_batch_vs_single_entities_long(self, model):
@@ -152,7 +151,7 @@ class TestEntityExtraction:
             texts, entity_types, batch_size=len(texts)
         )
 
-        for i, (s, b) in enumerate(zip(single_results, batch_results)):
+        for i, (s, b) in enumerate(zip(single_results, batch_results, strict=True)):
             assert s == b, f"Long text sample {i} mismatch"
 
     def test_batch_size_1(self, model):
@@ -198,7 +197,7 @@ class TestRelationExtraction:
         )
 
         assert len(batch_results) == len(single_results)
-        for i, (s, b) in enumerate(zip(single_results, batch_results)):
+        for i, (s, b) in enumerate(zip(single_results, batch_results, strict=True)):
             assert s == b, f"Relation sample {i} mismatch:\nsingle={s}\nbatch={b}"
 
 
@@ -240,7 +239,7 @@ class TestStructureExtraction:
         )
 
         assert len(batch_results) == len(single_results)
-        for i, (s, b) in enumerate(zip(single_results, batch_results)):
+        for i, (s, b) in enumerate(zip(single_results, batch_results, strict=True)):
             assert s == b, f"Structure sample {i} mismatch:\nsingle={s}\nbatch={b}"
 
 
@@ -285,7 +284,7 @@ class TestClassification:
         )
 
         assert len(batch_results) == len(single_results)
-        for i, (s, b) in enumerate(zip(single_results, batch_results)):
+        for i, (s, b) in enumerate(zip(single_results, batch_results, strict=True)):
             assert s == b, f"Classification sample {i} mismatch:\nsingle={s}\nbatch={b}"
 
 
@@ -335,7 +334,7 @@ class TestSpanRepInternals:
         """
         device = next(model.parameters()).device
         lengths = [3, 7, 12, 5, 1]
-        embs_list = [torch.randn(l, model.hidden_size, device=device) for l in lengths]
+        embs_list = [torch.randn(seq_len, model.hidden_size, device=device) for seq_len in lengths]
 
         # Per-sample
         single_results = [model.compute_span_rep(e) for e in embs_list]
@@ -344,7 +343,7 @@ class TestSpanRepInternals:
         batched_results = model.compute_span_rep_batched(embs_list)
 
         assert len(batched_results) == len(single_results)
-        for i, (s, b) in enumerate(zip(single_results, batched_results)):
+        for i, (s, b) in enumerate(zip(single_results, batched_results, strict=True)):
             assert torch.allclose(s["span_rep"], b["span_rep"], atol=1e-2, rtol=1e-3), (
                 f"span_rep mismatch at sample {i}, "
                 f"max diff={torch.max(torch.abs(s['span_rep'] - b['span_rep'])).item()}"

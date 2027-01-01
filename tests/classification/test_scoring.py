@@ -10,8 +10,8 @@ import torch
 
 from gliner2.classification.compiler import compile_schema
 from gliner2.classification.errors import SchemaError
-from gliner2.classification.scoring import ClassificationScorer
 from gliner2.classification.schema import ClassificationSchema
+from gliner2.classification.scoring import ClassificationScorer
 from gliner2.joint_ie.candidates import center_logit
 
 
@@ -109,7 +109,7 @@ def test_softmax_probabilities_sum_to_one(planted):
     scorer = ClassificationScorer(model)
     compiled = compile_schema(_schema())  # exclusive -> auto == softmax
     scores = scorer.score("x", compiled)
-    total = sum(scores.probability("sentiment", l) for l in ("pos", "neu", "neg"))
+    total = sum(scores.probability("sentiment", lbl) for lbl in ("pos", "neu", "neg"))
     assert math.isclose(total, 1.0, rel_tol=1e-9)
 
 

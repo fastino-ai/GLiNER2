@@ -5,7 +5,9 @@ This test demonstrates the new API features for entity extraction.
 """
 
 import json
+
 import pytest
+
 from gliner2 import GLiNER2
 
 
@@ -106,7 +108,7 @@ def test_batch_entity_extraction():
     assert len(results) == len(texts)
     assert all(isinstance(result.get("entities"), dict) for result in results)
     
-    for i, (text, result) in enumerate(zip(texts, results)):
+    for i, (text, result) in enumerate(zip(texts, results, strict=True)):
         print(f"\nText {i+1}: {text}")
         print(f"Result: {json.dumps(result, indent=2)}")
     

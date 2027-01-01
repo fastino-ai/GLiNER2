@@ -7,15 +7,13 @@ while covering the full instance-formation contract for all three modes.
 
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
-
 import pytest
 import torch
 
-from gliner2.models.outputs import CandidateTensorBatch
-from gliner2.models.boundary.records import RecordHead
-from gliner2.models.boundary.record_loss import compute_group_loss
 from gliner2.models.boundary.record_decode import decode_group, derive_count
+from gliner2.models.boundary.record_loss import compute_group_loss
+from gliner2.models.boundary.records import RecordHead
+from gliner2.models.outputs import CandidateTensorBatch
 from gliner2.processing.records import FieldCardinality, RecordFieldSpec, RecordSpec
 from gliner2.processing.targets import RecordFieldTarget, RecordTarget, TargetCapacityError
 
@@ -507,7 +505,7 @@ def test_literal_choices_stay_with_preceding_anchor_across_clauses():
 
 
 def make_candidates(
-    fields: List[List[Tuple[int, int]]],
+    fields: list[list[tuple[int, int]]],
     hidden: int,
     *,
     high_logit_field: int = None,
@@ -638,7 +636,7 @@ def test_latent_mode_recovers_grouped_records():
     head = RecordHead(hidden, record_dim=24, instance_queries=8)
     opt = torch.optim.Adam(head.parameters(), lr=1e-2)
     first = None
-    for step in range(500):
+    for _step in range(500):
         opt.zero_grad()
         group = head.forward_group(spec, query_states, cands, 0)
         losses = compute_group_loss(group, records)

@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from typing import List
-
 from gliner2.training.data import InputExample
 
 
-def span_golden_texts() -> List[str]:
+def span_golden_texts() -> list[str]:
     """A small, fixed set of texts for span golden regression."""
     return [
         "Apple acquired Apple Records.",
@@ -21,7 +19,7 @@ def span_golden_schema() -> dict:
     return {"entities": {"company": "", "person": "", "location": ""}}
 
 
-def boundary_entity_examples() -> List[InputExample]:
+def boundary_entity_examples() -> list[InputExample]:
     """Six examples exercising short, long, nested, shared-start, final-token,
     and negative cases for boundary entity extraction."""
     return [

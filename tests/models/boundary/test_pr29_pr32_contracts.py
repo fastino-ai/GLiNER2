@@ -98,7 +98,7 @@ def test_tensorized_relation_pair_set_matches_reference_randomized():
         got = set(zip(
             pairs.batch_index[mask].tolist(), pairs.relation_index[mask].tolist(),
             pairs.head_start[mask].tolist(), pairs.head_end[mask].tolist(),
-            pairs.tail_start[mask].tolist(), pairs.tail_end[mask].tolist(),
+            pairs.tail_start[mask].tolist(), pairs.tail_end[mask].tolist(), strict=True,
         ))
         assert got == _reference_pairs(candidates, specs, settings)
 

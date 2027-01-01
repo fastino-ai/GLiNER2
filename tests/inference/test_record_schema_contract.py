@@ -5,12 +5,12 @@ from __future__ import annotations
 import pytest
 
 from gliner2.inference.schema import Schema
+from gliner2.models.base import QueryLayout, QuerySpec
 from gliner2.processing.records import (
     FieldCardinality,
     compile_record_specs,
     normalize_record_metadata,
 )
-from gliner2.models.base import QueryLayout, QuerySpec
 
 
 def _purchase_schema():

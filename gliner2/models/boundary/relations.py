@@ -9,16 +9,16 @@ per relation type with fixed caps — never the ``O(N^2)`` all-pairs matrix.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import List, Sequence, Tuple
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 from gliner2.models.base import QueryLayout
-from gliner2.models.outputs import CandidateTensorBatch
 from gliner2.models.boundary.validation import safe_relation_indices
+from gliner2.models.outputs import CandidateTensorBatch
 
 
 @dataclass(frozen=True)
@@ -34,8 +34,8 @@ class RelationTypeSpec:
     """A relation type with its allowed head/tail entity queries."""
 
     relation_type: str
-    head_query_ids: Tuple[int, ...]
-    tail_query_ids: Tuple[int, ...]
+    head_query_ids: tuple[int, ...]
+    tail_query_ids: tuple[int, ...]
     allow_self: bool = False
 
 
@@ -56,9 +56,9 @@ class RelationPairBatch:
     head_prob: torch.Tensor
     tail_prob: torch.Tensor
     pair_mask: torch.BoolTensor | None = None
-    head_keys: List[Tuple[str, int, int]] = field(default_factory=list)
-    tail_keys: List[Tuple[str, int, int]] = field(default_factory=list)
-    relation_types: List[str] = field(default_factory=list)
+    head_keys: list[tuple[str, int, int]] = field(default_factory=list)
+    tail_keys: list[tuple[str, int, int]] = field(default_factory=list)
+    relation_types: list[str] = field(default_factory=list)
 
     def __len__(self) -> int:
         return int(self.batch_index.shape[0])

@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import json
 import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional
+from typing import Any
 
 from .errors import SchemaError
 
@@ -38,7 +39,7 @@ def _clean(value: str, what: str) -> str:
     return value
 
 
-def _prob(value: Optional[float], field_name: str) -> None:
+def _prob(value: float | None, field_name: str) -> None:
     if value is not None and not 0 <= value <= 1:
         raise SchemaError(f"{field_name} must be in [0, 1]")
 
@@ -46,7 +47,7 @@ def _prob(value: Optional[float], field_name: str) -> None:
 @dataclass(frozen=True)
 class LabelSpec:
     name: str
-    description: Optional[str] = None
+    description: str | None = None
 
     def __post_init__(self) -> None:
         _clean(self.name, "label name")
@@ -59,14 +60,14 @@ class TaskSpec:
     name: str
     labels: tuple[LabelSpec, ...]
     min_labels: int = 0
-    max_labels: Optional[int] = None          # None = unbounded
+    max_labels: int | None = None          # None = unbounded
     ordered: bool = False                     # declaration order is low -> high
     threshold: float = 0.5                    # decision threshold (utility centring)
-    candidate_threshold: Optional[float] = None   # retention floor; None -> config default
+    candidate_threshold: float | None = None   # retention floor; None -> config default
     activation: str = "auto"                  # "auto" | "sigmoid" | "softmax"
     temperature: float = 1.0                  # per-task logit calibration
-    default: Optional[str] = None
-    instruction: Optional[str] = None         # compiles to the processor's `prompt` key
+    default: str | None = None
+    instruction: str | None = None         # compiles to the processor's `prompt` key
     examples: tuple[tuple[str, str], ...] = ()   # (text, label) few-shot pairs
 
     def __post_init__(self) -> None:
@@ -76,7 +77,7 @@ class TaskSpec:
                            tuple(tuple(pair) for pair in self.examples))
         if not self.labels:
             raise SchemaError(f"task {self.name!r} must declare at least one label")
-        names = [l.name for l in self.labels]
+        names = [lbl.name for lbl in self.labels]
         if len(set(names)) != len(names):
             raise SchemaError(f"task {self.name!r} has duplicate label names")
 
@@ -139,7 +140,7 @@ class TaskSpec:
 
     @property
     def label_names(self) -> tuple[str, ...]:
-        return tuple(l.name for l in self.labels)
+        return tuple(lbl.name for lbl in self.labels)
 
     @property
     def is_exclusive(self) -> bool:
@@ -215,7 +216,7 @@ class ClassificationSchema:
     def task(self, name, labels, *, min_labels=0, max_labels=None, ordered=False,
              threshold=0.5, candidate_threshold=None, activation="auto",
              temperature=1.0, default=None, instruction=None,
-             examples=()) -> "ClassificationSchema":
+             examples=()) -> ClassificationSchema:
         if name in self._tasks:
             raise SchemaError(f"task {name!r} is already defined")
         spec = TaskSpec(
@@ -235,15 +236,15 @@ class ClassificationSchema:
         self._tasks[name] = spec
         return self
 
-    def single(self, name, labels, **kw) -> "ClassificationSchema":
+    def single(self, name, labels, **kw) -> ClassificationSchema:
         kw.setdefault("min_labels", 1)
         kw.setdefault("max_labels", 1)
         return self.task(name, labels, **kw)
 
-    def multi(self, name, labels, **kw) -> "ClassificationSchema":
+    def multi(self, name, labels, **kw) -> ClassificationSchema:
         return self.task(name, labels, **kw)
 
-    def ordinal(self, name, labels, **kw) -> "ClassificationSchema":
+    def ordinal(self, name, labels, **kw) -> ClassificationSchema:
         kw.setdefault("min_labels", 1)
         kw.setdefault("max_labels", 1)
         kw["ordered"] = True
@@ -251,7 +252,7 @@ class ClassificationSchema:
 
     # ---- constraints ---------------------------------------------------
 
-    def constrain(self, *expressions) -> "ClassificationSchema":
+    def constrain(self, *expressions) -> ClassificationSchema:
         """Append constraints, validated against the tasks declared *so far*.
 
         Constraints are re-validated at compile. Forward references are a silent
@@ -277,7 +278,7 @@ class ClassificationSchema:
 
     # ---- narrowing -----------------------------------------------------
 
-    def subset(self, *names, keep_constraints="strict") -> "ClassificationSchema":
+    def subset(self, *names, keep_constraints="strict") -> ClassificationSchema:
         """Return a NEW schema with only ``names``.
 
         WARNING (spec 0d): narrowing the task set changes the encoder input, so
@@ -288,7 +289,7 @@ class ClassificationSchema:
         active = self._resolve_names(names)
         return self._narrow(active, keep_constraints)
 
-    def drop(self, *names, keep_constraints="strict") -> "ClassificationSchema":
+    def drop(self, *names, keep_constraints="strict") -> ClassificationSchema:
         """Return a NEW schema with ``names`` removed (complement of ``subset``).
 
         Carries the same prompt-coupling warning as ``subset``.
@@ -304,7 +305,7 @@ class ClassificationSchema:
             raise SchemaError(f"unknown task(s): {sorted(unknown)}")
         return requested
 
-    def _narrow(self, active: frozenset, keep_constraints: str) -> "ClassificationSchema":
+    def _narrow(self, active: frozenset, keep_constraints: str) -> ClassificationSchema:
         if keep_constraints not in ("strict", "prune", "error_on_mixed"):
             raise SchemaError(
                 "keep_constraints must be 'strict', 'prune' or 'error_on_mixed'"
@@ -347,7 +348,7 @@ class ClassificationSchema:
         return json.dumps(self.to_dict(), **kwargs)
 
     @classmethod
-    def from_dict(cls, data: Mapping) -> "ClassificationSchema":
+    def from_dict(cls, data: Mapping) -> ClassificationSchema:
         schema = cls()
         for name, spec in data.get("tasks", {}).items():
             schema.task(name, **_task_kwargs_from_dict(spec))
@@ -359,7 +360,7 @@ class ClassificationSchema:
         return schema
 
     @classmethod
-    def from_json(cls, value: str) -> "ClassificationSchema":
+    def from_json(cls, value: str) -> ClassificationSchema:
         return cls.from_dict(json.loads(value))
 
     # ---- equality ------------------------------------------------------
@@ -377,9 +378,9 @@ class ClassificationSchema:
 
 def _task_to_dict(spec: TaskSpec) -> dict:
     labels: Any
-    descs = {l.name: l.description for l in spec.labels if l.description is not None}
+    descs = {lbl.name: lbl.description for lbl in spec.labels if lbl.description is not None}
     if descs:
-        labels = {l.name: l.description for l in spec.labels}
+        labels = {lbl.name: lbl.description for lbl in spec.labels}
     else:
         labels = list(spec.label_names)
     out: dict[str, Any] = {"labels": labels}

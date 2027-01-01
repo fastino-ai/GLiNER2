@@ -5,9 +5,10 @@ This test demonstrates the new API features for relation extraction.
 """
 
 import json
-import pytest
-from gliner2 import GLiNER2
 
+import pytest
+
+from gliner2 import GLiNER2
 
 pytestmark = [pytest.mark.slow, pytest.mark.quality]
 
@@ -112,7 +113,7 @@ def test_batch_relation_extraction():
         for result in results
     )
     
-    for i, (text, result) in enumerate(zip(texts, results)):
+    for i, (text, result) in enumerate(zip(texts, results, strict=True)):
         print(f"\nText {i+1}: {text}")
         print(f"Result: {json.dumps(result, indent=2)}")
     

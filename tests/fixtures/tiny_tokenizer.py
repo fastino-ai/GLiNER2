@@ -10,16 +10,15 @@ deterministic and easy to reason about.
 
 from __future__ import annotations
 
-from typing import Iterable, List, Optional
+from collections.abc import Iterable
 
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
 from transformers import PreTrainedTokenizerFast
 
-
 # A broad base vocabulary covering the words used across the test corpora.
-_BASE_WORDS: List[str] = [
+_BASE_WORDS: list[str] = [
     ".", "!", "?", ",", "(", ")", "|", ":",
     "the", "a", "an", "of", "at", "in", "on", "for", "and", "to", "near",
     "reactor", "core", "temperature", "reached", "450", "degrees", "midnight",
@@ -49,7 +48,7 @@ _SPECIAL_TOKENS = ["[UNK]", "[PAD]", "[CLS]", "[SEP]", "[MASK]"]
 
 
 def build_tiny_tokenizer(
-    extra_words: Optional[Iterable[str]] = None,
+    extra_words: Iterable[str] | None = None,
 ) -> PreTrainedTokenizerFast:
     """Construct a deterministic offline word-level tokenizer.
 
@@ -60,7 +59,7 @@ def build_tiny_tokenizer(
     Returns:
         A ``PreTrainedTokenizerFast`` ready to pass to ``SchemaTransformer``.
     """
-    words: List[str] = []
+    words: list[str] = []
     seen = set()
 
     def _add(tok: str) -> None:

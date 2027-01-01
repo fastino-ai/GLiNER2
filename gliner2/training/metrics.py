@@ -8,8 +8,8 @@ are half-open ``[start, end)``.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, asdict
-from typing import Dict, List, Optional, Sequence, Tuple
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
 
 import torch
 
@@ -34,7 +34,7 @@ class BoundaryTrainingMetrics:
     exact_f1: float = 0.0
     candidate_count_per_query: float = 0.0
 
-    def to_dict(self) -> Dict[str, float]:
+    def to_dict(self) -> dict[str, float]:
         return asdict(self)
 
 
@@ -84,7 +84,7 @@ def f1_from_counts(
     false_negative: int,
     *,
     zero_division: float = 0.0,
-) -> Tuple[float, float, float]:
+) -> tuple[float, float, float]:
     """Precision/recall/F1 from counts.
 
     A zero denominator yields ``zero_division`` (default ``0.0``, matching the
@@ -108,9 +108,9 @@ def f1_from_counts(
 
 
 def exact_span_counts(
-    predicted: Sequence[List[List[Tuple[int, int]]]],
-    gold: Sequence[List[set]],
-) -> Tuple[int, int, int]:
+    predicted: Sequence[list[list[tuple[int, int]]]],
+    gold: Sequence[list[set]],
+) -> tuple[int, int, int]:
     """``(tp, fp, fn)`` over exact ``(query, start, end)`` matches."""
     tp = fp = fn = 0
     for bi in range(len(predicted)):
@@ -126,11 +126,11 @@ def exact_span_counts(
 def gold_from_target_graphs(
     graphs: Sequence[TargetGraph],
     query_count: int,
-) -> List[List[set]]:
+) -> list[list[set]]:
     """Build ``gold[b][q] = {(start, end)}`` from canonical target graphs."""
-    out: List[List[set]] = []
+    out: list[list[set]] = []
     for graph in graphs:
-        per_q: List[set] = [set() for _ in range(query_count)]
+        per_q: list[set] = [set() for _ in range(query_count)]
         for m in graph.mentions:
             if 0 <= m.query_id < query_count:
                 per_q[m.query_id].add((m.start, m.end))

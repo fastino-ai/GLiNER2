@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from gliner2.training.data import InputExample, Structure
 
-
 TEXT = "Pushkin street runs past the Pushkin monument."
 
 

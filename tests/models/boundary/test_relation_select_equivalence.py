@@ -13,7 +13,10 @@ import pytest
 import torch
 
 from gliner2.models.boundary.relations import (
-    CandidateTensorBatch, RelationProposalSettings, RelationTypeSpec, TypedRelationPairGenerator,
+    CandidateTensorBatch,
+    RelationProposalSettings,
+    RelationTypeSpec,
+    TypedRelationPairGenerator,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))

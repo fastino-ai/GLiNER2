@@ -5,14 +5,13 @@ and formatted extraction output. The span refactor must reproduce these to
 1e-6 tolerance.
 """
 
-import torch
 
-from tests.fixtures.tiny_span_checkpoint import build_tiny_span_model
 from tests.fixtures.span_golden import (
     assert_signature_matches,
     compute_span_signature,
     load_golden,
 )
+from tests.fixtures.tiny_span_checkpoint import build_tiny_span_model
 
 
 def test_old_span_forward_matches_golden_output():

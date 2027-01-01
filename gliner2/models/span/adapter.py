@@ -8,7 +8,7 @@ convert between the two so both architectures share one downstream convention.
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import torch
 
@@ -82,8 +82,11 @@ def dense_span_scores_to_packed_candidates(
                 logit_list.append(float(logits[b, q, start, w].item()))
             offsets.append(len(starts_list))
 
-    long = lambda xs: torch.tensor(xs, dtype=torch.long, device=device)
-    flt = lambda xs: torch.tensor(xs, dtype=logits.dtype, device=device)
+    def long(xs):
+        return torch.tensor(xs, dtype=torch.long, device=device)
+
+    def flt(xs):
+        return torch.tensor(xs, dtype=logits.dtype, device=device)
 
     return PackedCandidateBatch(
         batch_indices=long(batch_idx_list),

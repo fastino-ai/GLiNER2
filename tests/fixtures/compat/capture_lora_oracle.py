@@ -14,7 +14,6 @@ import sys
 import warnings
 from pathlib import Path
 
-
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[2]
 
@@ -51,6 +50,7 @@ def main() -> None:
     import torch.nn as nn
     from peft import LoraConfig, get_peft_model
     from peft.tuners.lora.layer import LoraLayer
+
     from gliner2.training.lora import _resolve_targets, save_lora_adapter
 
     class TinyEncoder(nn.Module):

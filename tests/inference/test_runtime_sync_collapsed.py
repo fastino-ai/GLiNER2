@@ -144,7 +144,7 @@ def _collapsed_and_eager(model, texts, schema, threshold=0.05):
     collator = ExtractorCollator(
         model.processor, is_training=False, architecture=model.architecture
     )
-    batch = collator(list(zip(texts, schema_dicts)))
+    batch = collator(list(zip(texts, schema_dicts, strict=True)))
 
     with torch.inference_mode():
         token_embs, schema_embs = model.processor.extract_embeddings_from_batch(

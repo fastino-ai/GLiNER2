@@ -2,8 +2,8 @@
 
 import torch
 
+from tests.fixtures.span_golden import _formatted_close, compute_span_signature
 from tests.fixtures.tiny_span_checkpoint import build_tiny_span_model
-from tests.fixtures.span_golden import compute_span_signature, _formatted_close
 
 
 def test_old_span_save_reload_matches(tmp_path):

@@ -10,7 +10,6 @@ from gliner2.inference.overlap import normalize_overlap_policy
 from gliner2.models.boundary.engine import _resolve_spans
 from gliner2.models.candidates import ScoredSpanCandidate
 
-
 SCORED = [
     (0.9, 0, 5),
     (0.6, 1, 4),

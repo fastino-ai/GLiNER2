@@ -6,8 +6,8 @@ Runs inference before and after 30 training steps.
 """
 
 from gliner2 import GLiNER2
-from gliner2.training.data import InputExample, Structure, Classification
-from gliner2.training.trainer import TrainingConfig, GLiNER2Trainer
+from gliner2.training.data import Classification, InputExample, Structure
+from gliner2.training.trainer import GLiNER2Trainer, TrainingConfig
 
 # ── NER ──────────────────────────────────────────────────────────────────
 
@@ -333,7 +333,7 @@ if __name__ == "__main__":
 
     # Summary
     print(f"\n{'='*60}")
-    print(f"  SUMMARY")
+    print("  SUMMARY")
     print(f"{'='*60}")
     print(f"  NER:            loss={loss1:.6f}  in-mem={h1}/{t1}  disk={h1d}/{t1d}")
     print(f"  Structure:      loss={loss2:.6f}  in-mem={h2}/{t2}  disk={h2d}/{t2d}")

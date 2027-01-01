@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Optional
 
 from ..joint_ie.result import _geometric_mean
 from .errors import SchemaError
@@ -35,10 +34,10 @@ class TaskResult:
     labels: tuple
     probabilities: MappingProxyType
     utilities: MappingProxyType
-    confidence: Optional[float]
+    confidence: float | None
     exclusive: bool
     ordered: bool
-    level: Optional[int]
+    level: int | None
 
     def __post_init__(self):
         object.__setattr__(self, "labels", tuple(self.labels))
@@ -48,7 +47,7 @@ class TaskResult:
                            MappingProxyType(dict(self.utilities)))
 
     @property
-    def label(self) -> Optional[str]:
+    def label(self) -> str | None:
         if not self.exclusive:
             raise SchemaError(
                 f"task {self.task!r} is not single-label; use .labels, not .label"
@@ -84,7 +83,7 @@ class ClassificationResult:
     def selected(self, task: str) -> tuple:
         return self[task].labels
 
-    def confidence(self, task: str) -> Optional[float]:
+    def confidence(self, task: str) -> float | None:
         return self[task].confidence
 
     def utility(self, task: str, label: str) -> float:
@@ -93,7 +92,7 @@ class ClassificationResult:
     def probabilities(self, task: str) -> MappingProxyType:
         return self[task].probabilities
 
-    def to_dict(self, *, include_confidence: Optional[bool] = None) -> dict:
+    def to_dict(self, *, include_confidence: bool | None = None) -> dict:
         include = self.include_confidence if include_confidence is None else include_confidence
         out: dict = {}
         for name, tr in self.tasks.items():
@@ -126,9 +125,9 @@ class ResultBuilder:
         for task in order:
             spec = compiled.task(task)
             selected = solution.assignments[task].labels
-            labels = tuple(l for l in spec.label_names if l in selected)
-            probs = {l: scores.probability(task, l) for l in spec.label_names}
-            utils = {l: scores.utility(task, l) for l in spec.label_names}
+            labels = tuple(lbl for lbl in spec.label_names if lbl in selected)
+            probs = {lbl: scores.probability(task, lbl) for lbl in spec.label_names}
+            utils = {lbl: scores.utility(task, lbl) for lbl in spec.label_names}
             level = None
             if spec.ordered and labels:
                 level = spec.label_names.index(labels[0])
@@ -156,12 +155,12 @@ class ResultBuilder:
         )
 
     @staticmethod
-    def _confidence(spec, labels, probs) -> Optional[float]:
+    def _confidence(spec, labels, probs) -> float | None:
         if not labels:
             return 1.0 if spec.default is not None else None
         if spec.is_exclusive:
             return probs[labels[0]]
         selected = set(labels)
-        components = [probs[l] if l in selected else 1.0 - probs[l]
-                      for l in spec.label_names]
+        components = [probs[lbl] if lbl in selected else 1.0 - probs[lbl]
+                      for lbl in spec.label_names]
         return _geometric_mean(components)

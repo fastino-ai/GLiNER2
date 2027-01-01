@@ -9,8 +9,9 @@ truncate gold annotations.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
-from typing import Any, List, Mapping, Optional, Sequence, Tuple
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
 
 import torch
 
@@ -35,7 +36,7 @@ class MentionTarget:
     query_id: int
     start: int
     end: int
-    annotation_id: Optional[str] = None
+    annotation_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.end <= self.start:
@@ -47,14 +48,14 @@ class MentionTarget:
 @dataclass(frozen=True)
 class ChoiceTarget:
     query_id: int
-    selected_choice_ids: Tuple[int, ...]
+    selected_choice_ids: tuple[int, ...]
 
 
 @dataclass(frozen=True)
 class InstanceTarget:
     instance_id: str
     schema_node_id: int
-    anchor_annotation_id: Optional[str] = None
+    anchor_annotation_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,7 @@ class RecordFieldTarget:
     """
 
     query_id: int
-    values: Tuple[Tuple[Tuple[int, int], ...], ...] = ()
+    values: tuple[tuple[tuple[int, int], ...], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -92,10 +93,10 @@ class RecordTarget:
 
     instance_id: str
     task_index: int
-    fields: Tuple[RecordFieldTarget, ...] = ()
-    anchor_query_id: Optional[int] = None
+    fields: tuple[RecordFieldTarget, ...] = ()
+    anchor_query_id: int | None = None
 
-    def field_for_query(self, query_id: int) -> Optional[RecordFieldTarget]:
+    def field_for_query(self, query_id: int) -> RecordFieldTarget | None:
         for f in self.fields:
             if f.query_id == query_id:
                 return f
@@ -104,17 +105,17 @@ class RecordTarget:
 
 @dataclass(frozen=True)
 class TargetGraph:
-    mentions: Tuple[MentionTarget, ...] = ()
-    choices: Tuple[ChoiceTarget, ...] = ()
-    instances: Tuple[InstanceTarget, ...] = ()
-    edges: Tuple[EdgeTarget, ...] = ()
-    literals: Tuple[LiteralTarget, ...] = ()
-    records: Tuple[RecordTarget, ...] = ()
+    mentions: tuple[MentionTarget, ...] = ()
+    choices: tuple[ChoiceTarget, ...] = ()
+    instances: tuple[InstanceTarget, ...] = ()
+    edges: tuple[EdgeTarget, ...] = ()
+    literals: tuple[LiteralTarget, ...] = ()
+    records: tuple[RecordTarget, ...] = ()
 
-    def mentions_for_query(self, query_id: int) -> Tuple[MentionTarget, ...]:
+    def mentions_for_query(self, query_id: int) -> tuple[MentionTarget, ...]:
         return tuple(m for m in self.mentions if m.query_id == query_id)
 
-    def records_for_task(self, task_index: int) -> Tuple[RecordTarget, ...]:
+    def records_for_task(self, task_index: int) -> tuple[RecordTarget, ...]:
         return tuple(r for r in self.records if r.task_index == task_index)
 
 
@@ -122,7 +123,7 @@ class TargetGraph:
 # Coordinate conversions
 # =============================================================================
 
-def inclusive_tokens_to_boundary_pair(start: int, end_inclusive: int) -> Tuple[int, int]:
+def inclusive_tokens_to_boundary_pair(start: int, end_inclusive: int) -> tuple[int, int]:
     """``(start, end_inclusive) -> (start, end_inclusive + 1)`` (half-open)."""
     return start, end_inclusive + 1
 
@@ -132,7 +133,7 @@ def char_span_to_word_boundaries(
     char_end: int,
     start_mappings: Sequence[int],
     end_mappings: Sequence[int],
-) -> Tuple[int, int]:
+) -> tuple[int, int]:
     """Convert a character span to half-open word-token boundaries.
 
     ``start_mappings[i]`` is the character start of word token ``i`` and
@@ -182,7 +183,7 @@ def word_boundaries_to_char_span(
     token_end: int,
     start_mappings: Sequence[int],
     end_mappings: Sequence[int],
-) -> Tuple[int, int]:
+) -> tuple[int, int]:
     """Inverse of :func:`char_span_to_word_boundaries` for half-open boundaries.
 
     ``char_start = start_mappings[token_start]``,
@@ -201,12 +202,12 @@ def word_boundaries_to_char_span(
 
 
 def normalize_surface_occurrences(
-    matches: Sequence[Tuple[int, int]],
+    matches: Sequence[tuple[int, int]],
     *,
     occurrence_policy: str,
     query_id: int = -1,
     surface: str = "",
-) -> List[Tuple[int, int]]:
+) -> list[tuple[int, int]]:
     """Resolve repeated surface matches per an explicit occurrence policy.
 
     ``matches`` are half-open ``(start, end)`` token spans. Policies:
@@ -240,7 +241,7 @@ def build_boundary_targets(
     graph: TargetGraph,
     query_count: int,
     text_length: int,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Build dense start/end/inside targets from a target graph.
 
     Returns ``(start_targets, end_targets, inside_targets)`` with shapes
@@ -282,10 +283,10 @@ class PaddedTargetBatch:
     """
     mention_pairs: torch.LongTensor
     mention_mask: torch.BoolTensor
-    start_targets: Optional[torch.Tensor]
-    end_targets: Optional[torch.Tensor]
-    inside_targets: Optional[torch.Tensor] = None
-    classification_targets: Optional[torch.Tensor] = None
+    start_targets: torch.Tensor | None
+    end_targets: torch.Tensor | None
+    inside_targets: torch.Tensor | None = None
+    classification_targets: torch.Tensor | None = None
     instance_targets: Any = None
     edge_targets: Any = None
     # Collator-built dense record spans:
@@ -297,7 +298,7 @@ class PaddedTargetBatch:
     # record loss can map gold spans to per-sample candidate indices.
     records: Any = None
 
-    def to(self, device) -> "PaddedTargetBatch":
+    def to(self, device) -> PaddedTargetBatch:
         def mv(t):
             return t.to(device) if t is not None else None
         edge_targets = self.edge_targets
@@ -319,7 +320,7 @@ class PaddedTargetBatch:
             records=self.records,
         )
 
-    def pin_memory(self) -> "PaddedTargetBatch":
+    def pin_memory(self) -> PaddedTargetBatch:
         def pin(t):
             return t.pin_memory() if t is not None else None
         edge_targets = self.edge_targets
@@ -346,9 +347,9 @@ def pad_target_graphs(
     graphs: Sequence[TargetGraph],
     query_counts: Sequence[int],
     text_lengths: Sequence[int],
-    max_gold_per_query: Optional[int],
+    max_gold_per_query: int | None,
     *,
-    device: Optional[torch.device] = None,
+    device: torch.device | None = None,
     on_capacity_exceeded: str = "raise",
     build_dense: bool = True,
 ) -> PaddedTargetBatch:
@@ -379,13 +380,13 @@ def pad_target_graphs(
     if not (len(query_counts) == b and len(text_lengths) == b):
         raise ValueError("graphs, query_counts, text_lengths must be equal length")
     q = max(query_counts) if query_counts else 0
-    l = max(text_lengths) if text_lengths else 0
+    max_len = max(text_lengths) if text_lengths else 0
     # Validate and group before allocating.  ``None`` is the allocation-safe
     # preflight mode: pad only to the largest count observed in this batch
     # instead of manufacturing an enormous artificial capacity.
     grouped_mentions: list[dict[int, list[tuple[int, int]]]] = []
     observed_max = 0
-    for bi, (graph, qc, tl) in enumerate(zip(graphs, query_counts, text_lengths)):
+    for bi, (graph, qc, tl) in enumerate(zip(graphs, query_counts, text_lengths, strict=True)):
         per_query: dict[int, list[tuple[int, int]]] = {}
         for mention in graph.mentions:
             if not (0 <= mention.query_id < qc):
@@ -474,7 +475,7 @@ def pad_target_graphs(
         from gliner2.models.boundary.targets_device import dense_targets_from_pairs
 
         start_targets, end_targets, inside_targets = dense_targets_from_pairs(
-            mention_pairs, mention_mask, l
+            mention_pairs, mention_mask, max_len
         )
     return PaddedTargetBatch(
         mention_pairs=mention_pairs,
@@ -494,7 +495,7 @@ def apply_truncation_policy(
     graph: TargetGraph,
     truncated_length: int,
     policy: str,
-) -> Optional[TargetGraph]:
+) -> TargetGraph | None:
     """Apply a truncation policy to mentions that cross ``truncated_length``.
 
     Policies:

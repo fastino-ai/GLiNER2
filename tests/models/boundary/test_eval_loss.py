@@ -13,7 +13,6 @@ import torch
 from gliner2.training import ExtractorCollator
 from tests.fixtures.tiny_boundary_checkpoint import build_tiny_boundary_model
 
-
 ENTITIES_ONLY = ("apple released iphone .", {"entities": {"company": ["apple"], "product": ["iphone"]}})
 
 

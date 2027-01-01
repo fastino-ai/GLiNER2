@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, ClassVar, Dict, Optional, Type
+from typing import Any, ClassVar
 
 from gliner2.configuration import (
     ExtractorConfig,
@@ -50,14 +50,14 @@ def _ensure_registered() -> None:
 class AutoExtractor:
     """Registry-based dispatcher over extractor architectures."""
 
-    _registry: ClassVar[Dict[str, Type]] = {}
+    _registry: ClassVar[dict[str, type]] = {}
 
     # -- registry -----------------------------------------------------------
     @classmethod
     def register(
         cls,
         architecture: str,
-        model_class: Type,
+        model_class: type,
         *,
         exist_ok: bool = False,
     ) -> None:
@@ -72,7 +72,7 @@ class AutoExtractor:
         cls._registry[name] = model_class
 
     @classmethod
-    def _resolve_class(cls, architecture: str) -> Type:
+    def _resolve_class(cls, architecture: str) -> type:
         _ensure_registered()
         name = normalize_architecture(architecture)
         if name not in cls._registry:
@@ -94,8 +94,8 @@ class AutoExtractor:
         cls,
         pretrained_model_name_or_path,
         *model_args: Any,
-        architecture: Optional[str] = None,
-        config: Optional[ExtractorConfig] = None,
+        architecture: str | None = None,
+        config: ExtractorConfig | None = None,
         allow_architecture_override: bool = False,
         **kwargs: Any,
     ):
@@ -129,11 +129,11 @@ class AutoExtractor:
         cls,
         source: str,
         model_args: Any,
-        architecture: Optional[str],
-        config: Optional[ExtractorConfig],
+        architecture: str | None,
+        config: ExtractorConfig | None,
         allow_architecture_override: bool,
-        model_kwargs: Dict[str, Any],
-        hub_kwargs: Dict[str, Any],
+        model_kwargs: dict[str, Any],
+        hub_kwargs: dict[str, Any],
     ):
         if config is None:
             config = _load_config(source, hub_kwargs)
@@ -165,11 +165,11 @@ class AutoExtractor:
         )
 
 
-def _local_checkpoint_dir(path: str, subfolder: Optional[str] = None) -> str:
+def _local_checkpoint_dir(path: str, subfolder: str | None = None) -> str:
     return os.path.join(path, subfolder) if subfolder else path
 
 
-def _is_local_adapter_dir(path: str, subfolder: Optional[str] = None) -> bool:
+def _is_local_adapter_dir(path: str, subfolder: str | None = None) -> bool:
     """True when ``path`` (with optional ``subfolder``) is a PEFT adapter directory."""
     target = _local_checkpoint_dir(path, subfolder)
     if not os.path.isdir(target):
@@ -195,7 +195,7 @@ def _adapter_base_id(adapter_config_path: str) -> str:
     return base
 
 
-def _extractor_config_beside_adapter(source: str, hub_kwargs: Dict[str, Any]):
+def _extractor_config_beside_adapter(source: str, hub_kwargs: dict[str, Any]):
     """Load the extractor ``config.json`` saved beside an adapter, when present."""
     from huggingface_hub.errors import EntryNotFoundError, LocalEntryNotFoundError
 
@@ -206,7 +206,7 @@ def _extractor_config_beside_adapter(source: str, hub_kwargs: Dict[str, Any]):
     return ExtractorConfig.from_pretrained(config_file)
 
 
-def _hub_adapter_config(repo_id: str, hub_kwargs: Dict[str, Any]):
+def _hub_adapter_config(repo_id: str, hub_kwargs: dict[str, Any]):
     from huggingface_hub.errors import EntryNotFoundError, LocalEntryNotFoundError
 
     try:
@@ -219,11 +219,11 @@ def _load_saved_adapter(
     cls,
     source: str,
     model_args: Any,
-    architecture: Optional[str],
-    config: Optional[ExtractorConfig],
+    architecture: str | None,
+    config: ExtractorConfig | None,
     allow_architecture_override: bool,
-    model_kwargs: Dict[str, Any],
-    hub_kwargs: Dict[str, Any],
+    model_kwargs: dict[str, Any],
+    hub_kwargs: dict[str, Any],
 ):
     """Load the base model referenced by ``adapter_config.json``, then attach the adapter."""
     if os.path.isdir(source):
@@ -257,7 +257,7 @@ def _load_saved_adapter(
     return loaded
 
 
-def _load_config(path, hub_kwargs: Dict[str, Any]) -> ExtractorConfig:
+def _load_config(path, hub_kwargs: dict[str, Any]) -> ExtractorConfig:
     """Load an ``ExtractorConfig`` from a local dir or the Hub."""
     config_file = checkpoint_file(str(path), "config.json", hub_kwargs)
     return ExtractorConfig.from_pretrained(config_file)

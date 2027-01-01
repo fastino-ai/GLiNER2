@@ -26,8 +26,6 @@ will.
 
 from __future__ import annotations
 
-from typing import Dict, List, Sequence, Tuple
-
 import pytest
 import torch
 
@@ -110,7 +108,7 @@ def _word_alignment(tokenizer, text: str):
     w_start = [10**9] * n_words
     w_end = [0] * n_words
     first_subword = [None] * n_words
-    for pos, (wid, (c0, c1)) in enumerate(zip(word_ids, offsets)):
+    for pos, (wid, (c0, c1)) in enumerate(zip(word_ids, offsets, strict=True)):
         if wid is None or c1 <= c0:
             continue
         if first_subword[wid] is None:
@@ -239,7 +237,7 @@ def _resolve_overlaps(preds):
     for per_query in preds:
         rq = []
         for spans in per_query:
-            kept: List[Tuple[int, int]] = []
+            kept: list[tuple[int, int]] = []
             for (s, e) in spans:
                 if all(e <= ks or s >= ke for (ks, ke) in kept):
                     kept.append((s, e))
@@ -248,7 +246,7 @@ def _resolve_overlaps(preds):
     return resolved
 
 
-def _reconstruct(preds, aligns) -> List[Dict]:
+def _reconstruct(preds, aligns) -> list[dict]:
     """Turn per-query decoded spans into per-document structured predictions."""
     from gliner2.inference.candidate_decoder import token_boundaries_to_character_offsets
 
@@ -272,18 +270,18 @@ def _reconstruct(preds, aligns) -> List[Dict]:
         qtys = surfaces(bi, Q_QTY)
         orders = [
             {"item": it, "quantity": qt}
-            for it, qt in zip(items, qtys)
+            for it, qt in zip(items, qtys, strict=False)
         ]
         heads = surfaces(bi, Q_HEAD)
         tails = surfaces(bi, Q_TAIL)
         relations = [
-            {"head": hd, "tail": tl} for hd, tl in zip(heads, tails)
+            {"head": hd, "tail": tl} for hd, tl in zip(heads, tails, strict=False)
         ]
         docs_out.append({"entities": entities, "orders": orders, "relations": relations})
     return docs_out
 
 
-def _gold_reconstruction() -> List[Dict]:
+def _gold_reconstruction() -> list[dict]:
     out = []
     for doc in DOCUMENTS:
         items = doc["spans"][Q_ITEM]
@@ -294,17 +292,22 @@ def _gold_reconstruction() -> List[Dict]:
                     "company": sorted(doc["spans"][Q_COMPANY]),
                     "person": sorted(doc["spans"][Q_PERSON]),
                 },
-                "orders": [{"item": it, "quantity": qt} for it, qt in zip(items, qtys)],
+                "orders": [
+                    {"item": it, "quantity": qt}
+                    for it, qt in zip(items, qtys, strict=True)
+                ],
                 "relations": [
                     {"head": hd, "tail": tl}
-                    for hd, tl in zip(doc["spans"][Q_HEAD], doc["spans"][Q_TAIL])
+                    for hd, tl in zip(
+                        doc["spans"][Q_HEAD], doc["spans"][Q_TAIL], strict=True
+                    )
                 ],
             }
         )
     return out
 
 
-def _normalize_for_compare(doc_pred: Dict) -> Dict:
+def _normalize_for_compare(doc_pred: dict) -> dict:
     return {
         "entities": {k: sorted(v) for k, v in doc_pred["entities"].items()},
         "orders": sorted([tuple(sorted(o.items())) for o in doc_pred["orders"]]),
@@ -325,8 +328,8 @@ def test_boundary_full_lifecycle_real_deberta(tmp_path):
         pytest.skip(f"could not load {MODEL_NAME}: {exc}")
 
     from gliner2 import AutoExtractor
-    from gliner2.processing.targets import pad_target_graphs
     from gliner2.models.boundary.model import decode_candidates
+    from gliner2.processing.targets import pad_target_graphs
     from gliner2.training.metrics import (
         candidate_oracle_recall,
         exact_span_counts,

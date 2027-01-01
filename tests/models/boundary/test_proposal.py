@@ -30,14 +30,14 @@ def _settings(**overrides):
     return ProposalSettings(**base)
 
 
-def _inputs(b=2, l=8, d=8, q=3, seed=0):
+def _inputs(b=2, seq_len=8, d=8, q=3, seed=0):
     torch.manual_seed(seed)
-    boundary_states = torch.randn(b, l + 1, d)
+    boundary_states = torch.randn(b, seq_len + 1, d)
     query_states = torch.randn(b, q, d)
-    boundary_mask = torch.ones(b, l + 1, dtype=torch.bool)
+    boundary_mask = torch.ones(b, seq_len + 1, dtype=torch.bool)
     query_mask = torch.ones(b, q, dtype=torch.bool)
-    start_logits = torch.randn(b, q, l + 1)
-    end_logits = torch.randn(b, q, l + 1)
+    start_logits = torch.randn(b, q, seq_len + 1)
+    end_logits = torch.randn(b, q, seq_len + 1)
     return boundary_states, boundary_mask, query_states, query_mask, start_logits, end_logits
 
 
@@ -50,7 +50,7 @@ def test_dedup_keeps_highest_score_and_stable_order():
     # unique pairs (0,2) and (1,3); (0,2) kept with best score 0.9
     assert s.shape[0] == 2
     # verify by pairing
-    pairs = list(zip(s.tolist(), e.tolist(), sc.tolist()))
+    pairs = list(zip(s.tolist(), e.tolist(), sc.tolist(), strict=True))
     assert (0, 2, pytest.approx(0.9)) in [(a, b, pytest.approx(c)) for a, b, c in pairs]
     assert (1, 3, pytest.approx(0.5)) in [(a, b, pytest.approx(c)) for a, b, c in pairs]
     # descending by score
@@ -101,7 +101,7 @@ def test_dedup_matches_reference_across_random_inputs(seed):
     # Contract: descending score and unique keys.
     if s.numel() > 1:
         assert torch.all(sc[:-1] >= sc[1:])
-    keys = {(int(a), int(b)) for a, b in zip(s.tolist(), e.tolist())}
+    keys = {(int(a), int(b)) for a, b in zip(s.tolist(), e.tolist(), strict=True)}
     assert len(keys) == s.shape[0]
 
 
@@ -137,20 +137,20 @@ def test_proposals_allow_full_span_zero_to_l():
     # Force marginals so boundary 0 (start) and L (end) dominate.
     s = _settings()
     prop = SparseBoundaryProposer(boundary_dim=8, query_dim=8, settings=s).eval()
-    b, l, d, q = 1, 6, 8, 1
+    b, seq_len, d, q = 1, 6, 8, 1
     torch.manual_seed(1)
-    boundary_states = torch.randn(b, l + 1, d)
+    boundary_states = torch.randn(b, seq_len + 1, d)
     query_states = torch.randn(b, q, d)
-    boundary_mask = torch.ones(b, l + 1, dtype=torch.bool)
+    boundary_mask = torch.ones(b, seq_len + 1, dtype=torch.bool)
     query_mask = torch.ones(b, q, dtype=torch.bool)
-    start_logits = torch.full((b, q, l + 1), -5.0)
+    start_logits = torch.full((b, q, seq_len + 1), -5.0)
     start_logits[0, 0, 0] = 10.0
-    end_logits = torch.full((b, q, l + 1), -5.0)
-    end_logits[0, 0, l] = 10.0
+    end_logits = torch.full((b, q, seq_len + 1), -5.0)
+    end_logits[0, 0, seq_len] = 10.0
     out = prop(boundary_states, boundary_mask, query_states, query_mask, start_logits, end_logits)
     valid = out.valid_mask[0, 0]
     pairs = out.indices[0, 0][valid].tolist()
-    assert [0, l] in pairs
+    assert [0, seq_len] in pairs
 
 
 def test_deterministic_across_runs():
@@ -177,17 +177,17 @@ def test_empty_query_yields_no_candidates():
 def test_gold_injection_recall_is_one():
     s = _settings()
     prop = SparseBoundaryProposer(boundary_dim=8, query_dim=8, settings=s).train()
-    b, l, d, q = 1, 8, 8, 2
+    b, seq_len, d, q = 1, 8, 8, 2
     torch.manual_seed(5)
-    boundary_states = torch.randn(b, l + 1, d)
+    boundary_states = torch.randn(b, seq_len + 1, d)
     query_states = torch.randn(b, q, d)
-    boundary_mask = torch.ones(b, l + 1, dtype=torch.bool)
+    boundary_mask = torch.ones(b, seq_len + 1, dtype=torch.bool)
     query_mask = torch.ones(b, q, dtype=torch.bool)
-    start_logits = torch.randn(b, q, l + 1)
-    end_logits = torch.randn(b, q, l + 1)
+    start_logits = torch.randn(b, q, seq_len + 1)
+    end_logits = torch.randn(b, q, seq_len + 1)
     # Golds unlikely to be proposed on their own (include a long span 0..L).
     gold_pairs = torch.zeros(b, q, 2, 2, dtype=torch.long)
-    gold_pairs[0, 0, 0] = torch.tensor([0, l])
+    gold_pairs[0, 0, 0] = torch.tensor([0, seq_len])
     gold_pairs[0, 0, 1] = torch.tensor([2, 3])
     gold_pairs[0, 1, 0] = torch.tensor([1, 7])
     gold_mask = torch.zeros(b, q, 2, dtype=torch.bool)
@@ -198,7 +198,7 @@ def test_gold_injection_recall_is_one():
         start_logits, end_logits, gold_pairs=gold_pairs, gold_mask=gold_mask,
     )
     assert out.gold_mask is not None
-    for qi, golds in {0: [(0, l), (2, 3)], 1: [(1, 7)]}.items():
+    for qi, golds in {0: [(0, seq_len), (2, 3)], 1: [(1, 7)]}.items():
         present = set(
             tuple(x) for x in out.indices[0, qi][out.valid_mask[0, qi]].tolist()
         )
@@ -217,14 +217,14 @@ def test_direct_capacity_violation_is_safely_trimmed():
     # receives a bounded result without a device synchronization or overflow.
     s = _settings(training_candidate_budget=2)
     prop = SparseBoundaryProposer(boundary_dim=8, query_dim=8, settings=s).train()
-    b, l, d, q = 1, 8, 8, 1
+    b, seq_len, d, q = 1, 8, 8, 1
     torch.manual_seed(6)
-    boundary_states = torch.randn(b, l + 1, d)
+    boundary_states = torch.randn(b, seq_len + 1, d)
     query_states = torch.randn(b, q, d)
-    boundary_mask = torch.ones(b, l + 1, dtype=torch.bool)
+    boundary_mask = torch.ones(b, seq_len + 1, dtype=torch.bool)
     query_mask = torch.ones(b, q, dtype=torch.bool)
-    start_logits = torch.randn(b, q, l + 1)
-    end_logits = torch.randn(b, q, l + 1)
+    start_logits = torch.randn(b, q, seq_len + 1)
+    end_logits = torch.randn(b, q, seq_len + 1)
     gold_pairs = torch.tensor([[[[0, 1], [1, 2], [2, 3]]]], dtype=torch.long)
     gold_mask = torch.ones(b, q, 3, dtype=torch.bool)
     out = prop(
@@ -239,15 +239,15 @@ def test_materialization_counters_bounded_and_linear():
     s = _settings()
     prop = SparseBoundaryProposer(boundary_dim=8, query_dim=8, settings=s).eval()
 
-    def stats_for(l):
+    def stats_for(seq_len):
         b, d, q = 1, 8, 2
         torch.manual_seed(7)
-        boundary_states = torch.randn(b, l + 1, d)
+        boundary_states = torch.randn(b, seq_len + 1, d)
         query_states = torch.randn(b, q, d)
-        boundary_mask = torch.ones(b, l + 1, dtype=torch.bool)
+        boundary_mask = torch.ones(b, seq_len + 1, dtype=torch.bool)
         query_mask = torch.ones(b, q, dtype=torch.bool)
-        start_logits = torch.randn(b, q, l + 1)
-        end_logits = torch.randn(b, q, l + 1)
+        start_logits = torch.randn(b, q, seq_len + 1)
+        end_logits = torch.randn(b, q, seq_len + 1)
         out = prop(
             boundary_states, boundary_mask, query_states, query_mask,
             start_logits, end_logits, return_stats=True,

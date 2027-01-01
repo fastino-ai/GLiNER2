@@ -1,14 +1,11 @@
 """Unit tests for GLiNER2 LoRA integration via PEFT."""
 from __future__ import annotations
 
-import pytest
 import torch
 import torch.nn as nn
 from peft import PeftModel
-from unittest.mock import MagicMock, patch
 
 from gliner2.training.lora import _resolve_targets
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -160,6 +157,7 @@ def test_unload_lora_adapter_restores_base_layers_when_model_is_not_a_peftmodel(
     """unload_lora_adapter(model) must unwrap in-place-injected LoraLayers
     even when `model` itself was never turned into a PeftModel instance."""
     from peft.tuners.lora.layer import LoraLayer
+
     from gliner2.training.lora import unload_lora_adapter
 
     model = TinyModel()
@@ -186,7 +184,7 @@ def test_load_then_unload_lora_adapter_round_trip_restores_original_output(tmp_p
     exact pre-adapter behavior -- this is the actual user-facing regression:
     Extractor.load_adapter()/.unload_adapter() on a saved (adapter_only)
     checkpoint, as documented in adapter-switching.md."""
-    from gliner2.training.lora import save_lora_adapter, load_lora_adapter, unload_lora_adapter
+    from gliner2.training.lora import load_lora_adapter, save_lora_adapter, unload_lora_adapter
 
     torch.manual_seed(0)
     base_state = TinyModel().state_dict()  # frozen base weights, shared below

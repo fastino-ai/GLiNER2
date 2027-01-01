@@ -1,17 +1,19 @@
 """High-level constrained Joint IE engine built by composition around GLiNER2."""
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
 import importlib
 import inspect
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from collections.abc import Sequence
+from dataclasses import dataclass, fields
+from typing import Any
 
 import torch
 
 from gliner2.inference.schema import Schema
 from gliner2.models.loading import LOAD_OPTIONS
-from .scoring import RawScorer, ScoreLattice, resolve_device, resolve_dtype
+
 from .candidate_scores import CandidateScoreSet, candidate_score_set_to_problem
+from .scoring import RawScorer, ScoreLattice, resolve_device, resolve_dtype
 
 
 @dataclass(frozen=True)
@@ -26,13 +28,13 @@ class JointIEConfig:
     top_k_roles: int = 12
     count_top_k: int = 2
     batch_size: int = 8
-    max_len: Optional[int] = None
+    max_len: int | None = None
     include_confidence: bool = True
     include_spans: bool = True
-    entity_threshold: Optional[float] = None
+    entity_threshold: float | None = None
     relation_pair_cap: int = 128
     max_edges_per_type: int = 256
-    rescue_per_role: Optional[int] = None
+    rescue_per_role: int | None = None
     entity_weight: float = 1.0
     role_weight: float = 1.0
     count_weight: float = 1.0
@@ -52,7 +54,7 @@ _MODEL_LOAD_OPTIONS = LOAD_OPTIONS
 _PREDICTION_OPTIONS = frozenset(item.name for item in fields(JointIEConfig))
 
 
-def _coerce_config(value: Optional[JointIEConfig]) -> JointIEConfig:
+def _coerce_config(value: JointIEConfig | None) -> JointIEConfig:
     if value is None:
         return JointIEConfig()
     if not isinstance(value, JointIEConfig):
@@ -134,8 +136,8 @@ class JointIEEngine:
     def __init__(self, model: Any, *, compiler: Any = None,
                  candidate_generator: Any = None, optimizer: Any = None,
                  result_builder: Any = None,
-                 device: Optional[Union[str, torch.device]] = None,
-                 dtype: Optional[Union[str, torch.dtype]] = None):
+                 device: str | torch.device | None = None,
+                 dtype: str | torch.dtype | None = None):
         self.model = model
         self.scorer = RawScorer(model, device=device, dtype=dtype)
         self.to(device=device, dtype=dtype)
@@ -148,11 +150,11 @@ class JointIEEngine:
         self._optimizer_override = optimizer
         self._result_component = result_builder or _load_component(
             "result", ("ResultBuilder", "build_result", "decode_result"))
-        self._compiled_schemas: Dict[Any, Any] = {}
+        self._compiled_schemas: dict[Any, Any] = {}
 
     @classmethod
     def from_pretrained(cls, repo_or_dir: str, *, device: Any = None,
-                        dtype: Any = None, **kwargs: Any) -> "JointIEEngine":
+                        dtype: Any = None, **kwargs: Any) -> JointIEEngine:
         """Load a model; prediction controls belong in ``JointIEConfig`` per call."""
         from gliner2 import AutoExtractor
         rejected = sorted(set(kwargs) & _PREDICTION_OPTIONS)
@@ -175,11 +177,11 @@ class JointIEEngine:
     def dtype(self) -> torch.dtype:
         return resolve_dtype(self.model, self.scorer.dtype)
 
-    def eval(self) -> "JointIEEngine":
+    def eval(self) -> JointIEEngine:
         self.scorer.eval()
         return self
 
-    def to(self, device: Any = None, dtype: Any = None) -> "JointIEEngine":
+    def to(self, device: Any = None, dtype: Any = None) -> JointIEEngine:
         self.scorer.to(device=device, dtype=dtype)
         return self
 
@@ -210,7 +212,7 @@ class JointIEEngine:
             self._compiled_schemas[key] = _invoke(compile_fn, schema=schema) if compile_fn else schema
         return self._compiled_schemas[key]
 
-    def score(self, text: str, schema: Any, *, config: Optional[JointIEConfig] = None) -> Any:
+    def score(self, text: str, schema: Any, *, config: JointIEConfig | None = None) -> Any:
         config = _coerce_config(config)
         compiled = schema if self._is_compiled(schema) else self.compile_schema(schema)
         return self.scorer.score(text, compiled, count_top_k=config.count_top_k,
@@ -219,8 +221,8 @@ class JointIEEngine:
                                  relation_pair_cap=config.relation_pair_cap)
 
     def batch_score(self, texts: Sequence[str], schemas: Any, *,
-                    config: Optional[JointIEConfig] = None,
-                    hidden_states: Optional[Sequence[torch.Tensor]] = None) -> List[Any]:
+                    config: JointIEConfig | None = None,
+                    hidden_states: Sequence[torch.Tensor] | None = None) -> list[Any]:
         """Score texts against one schema or one schema per text.
 
         Args:
@@ -289,7 +291,7 @@ class JointIEEngine:
         if entity_task is None or not entity_task.count_hypotheses:
             length, width = lattice.valid_span_mask.shape
             entity_logits = torch.empty((0, length, width), device=lattice.valid_span_mask.device)
-            entity_types: Tuple[str, ...] = ()
+            entity_types: tuple[str, ...] = ()
         else:
             entity_logits = entity_task.count_hypotheses[0].role_logits[0]
             entity_types = entity_task.roles
@@ -370,7 +372,7 @@ class JointIEEngine:
 
     @torch.inference_mode()
     def extract(self, text: str, schema: Any, *,
-                config: Optional[JointIEConfig] = None,
+                config: JointIEConfig | None = None,
                 return_lattice: bool = False) -> Any:
         config = _coerce_config(config)
         compiled = self.compile_schema(schema)
@@ -380,8 +382,8 @@ class JointIEEngine:
 
     @torch.inference_mode()
     def batch_extract(self, texts: Sequence[str], schemas: Any, *,
-                      config: Optional[JointIEConfig] = None,
-                      hidden_states: Optional[Sequence[torch.Tensor]] = None) -> List[Any]:
+                      config: JointIEConfig | None = None,
+                      hidden_states: Sequence[torch.Tensor] | None = None) -> list[Any]:
         """Extract a joint result per text.
 
         Args:
@@ -410,11 +412,11 @@ class JointIEEngine:
         lattices = self.batch_score(texts, scorer_schemas, config=config,
                                     hidden_states=hidden_states)
         return [self._decode(lattice, schema, config)
-                for lattice, schema in zip(lattices, compiled)]
+                for lattice, schema in zip(lattices, compiled, strict=True)]
 
     @torch.inference_mode()
     def extract_long(self, text: str, schema: Any, *,
-                     config: Optional[JointIEConfig] = None,
+                     config: JointIEConfig | None = None,
                      chunk_size: int = 384, chunk_overlap: int = 64) -> Any:
         from .long_text import extract_long_text
         config = _coerce_config(config)

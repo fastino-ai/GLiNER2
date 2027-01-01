@@ -3,21 +3,21 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Hashable
 from dataclasses import dataclass, replace
-from typing import FrozenSet, Hashable, List, Tuple
 
+from ..candidates import EdgeCandidate, JointProblem
 from .base import BaseOptimizer, JointSolution
 from .greedy import GreedyOptimizer
-from ..candidates import EdgeCandidate, JointProblem
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class _State:
-    node_ids: FrozenSet[Hashable] = frozenset()
-    edges: Tuple[EdgeCandidate, ...] = ()
-    used: FrozenSet[Hashable] = frozenset()
+    node_ids: frozenset[Hashable] = frozenset()
+    edges: tuple[EdgeCandidate, ...] = ()
+    used: frozenset[Hashable] = frozenset()
     score: float = 0.0
 
 
@@ -87,7 +87,7 @@ class BeamOptimizer(BaseOptimizer):
         # baseline) and keep only those that satisfy the hard constraints after
         # derived companions are injected. Greedy no longer substitutes
         # unconditionally: a higher-scoring but infeasible assignment must not win.
-        candidates: List[JointSolution] = [
+        candidates: list[JointSolution] = [
             self.solution(problem, state.node_ids, state.edges, state.score)
             for state in (self._finish_nodes(problem, s) for s in beam)
         ]

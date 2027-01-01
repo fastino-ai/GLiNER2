@@ -8,13 +8,11 @@ boundary architecture produces them natively.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, fields
-from typing import Dict, List, Optional
+from dataclasses import dataclass, fields
 
 import torch
 
 from gliner2.models.candidates import CandidateSet
-
 
 # =============================================================================
 # Dense candidate batch (padded)
@@ -32,13 +30,13 @@ class CandidateTensorBatch:
         query_mask:      [B, Q]        True where the query is real (extractive)
     """
     indices: torch.LongTensor
-    proposal_logits: Optional[torch.Tensor]
+    proposal_logits: torch.Tensor | None
     pair_logits: torch.Tensor
     valid_mask: torch.BoolTensor
     query_mask: torch.BoolTensor
     # Optional per-candidate contextual states [B, Q, C, H], populated only when
     # the record head is enabled. Legacy/entity-only models leave this None.
-    candidate_states: Optional[torch.Tensor] = None
+    candidate_states: torch.Tensor | None = None
 
     def __post_init__(self) -> None:
         if self.indices.dim() != 4 or self.indices.shape[-1] != 2:
@@ -59,7 +57,7 @@ class CandidateTensorBatch:
     def shape(self):
         return tuple(self.indices.shape)
 
-    def to(self, device) -> "CandidateTensorBatch":
+    def to(self, device) -> CandidateTensorBatch:
         return CandidateTensorBatch(
             indices=self.indices.to(device),
             proposal_logits=(
@@ -98,7 +96,7 @@ class CandidateTensorBatch:
         if bool((valid & (ends > lengths)).any()):
             raise ValueError("found valid candidate with end > text_length")
 
-    def pack(self) -> "PackedCandidateBatch":
+    def pack(self) -> PackedCandidateBatch:
         """Flatten valid candidates into a ragged packed representation.
 
         Flattening is tensorized and preserves the padded row-major order
@@ -153,7 +151,7 @@ class PackedCandidateBatch:
     def __len__(self) -> int:
         return int(self.starts.shape[0])
 
-    def to(self, device) -> "PackedCandidateBatch":
+    def to(self, device) -> PackedCandidateBatch:
         return PackedCandidateBatch(
             batch_indices=self.batch_indices.to(device),
             query_indices=self.query_indices.to(device),
@@ -165,7 +163,7 @@ class PackedCandidateBatch:
             num_queries=self.num_queries,
         )
 
-    def split_by_sample(self) -> List[CandidateSet]:
+    def split_by_sample(self) -> list[CandidateSet]:
         """Regroup packed candidates into one ``CandidateSet`` per sample.
 
         Requires ``num_queries`` to be set (segments are ``B*Q`` runs).
@@ -179,12 +177,12 @@ class PackedCandidateBatch:
         num_samples = num_segments // q
         device = self.starts.device
 
-        sets: List[CandidateSet] = []
+        sets: list[CandidateSet] = []
         for bi in range(num_samples):
-            q_ids: List[int] = []
-            s: List[int] = []
-            e: List[int] = []
-            lg: List[float] = []
+            q_ids: list[int] = []
+            s: list[int] = []
+            e: list[int] = []
+            lg: list[float] = []
             for qi in range(q):
                 seg = bi * q + qi
                 lo = int(self.offsets[seg])
@@ -222,19 +220,19 @@ class ExtractorOutput:
     via the ``losses`` dict, mirrored as mapping keys. Boundary
     ``count_log_rates`` are per-query Poisson log-rates, not raw counts.
     """
-    loss: Optional[torch.Tensor] = None
-    total_loss: Optional[torch.Tensor] = None
-    losses: Optional[Dict[str, torch.Tensor]] = None
-    candidates: Optional[CandidateTensorBatch] = None
-    packed_candidates: Optional[PackedCandidateBatch] = None
-    classification_logits: Optional[torch.Tensor] = None
-    classification_mask: Optional[torch.BoolTensor] = None
-    start_logits: Optional[torch.Tensor] = None
-    end_logits: Optional[torch.Tensor] = None
-    inside_logits: Optional[torch.Tensor] = None
-    null_logits: Optional[torch.Tensor] = None
-    count_log_rates: Optional[torch.Tensor] = None
-    metrics: Optional[Dict[str, torch.Tensor]] = None
+    loss: torch.Tensor | None = None
+    total_loss: torch.Tensor | None = None
+    losses: dict[str, torch.Tensor] | None = None
+    candidates: CandidateTensorBatch | None = None
+    packed_candidates: PackedCandidateBatch | None = None
+    classification_logits: torch.Tensor | None = None
+    classification_mask: torch.BoolTensor | None = None
+    start_logits: torch.Tensor | None = None
+    end_logits: torch.Tensor | None = None
+    inside_logits: torch.Tensor | None = None
+    null_logits: torch.Tensor | None = None
+    count_log_rates: torch.Tensor | None = None
+    metrics: dict[str, torch.Tensor] | None = None
     batch_size: int = 0
 
     def __getitem__(self, key):
@@ -279,6 +277,6 @@ else:
         return [getattr(output, name) for name in names], names
 
     def _unflatten_output(values, names):
-        return ExtractorOutput(**dict(zip(names, values)))
+        return ExtractorOutput(**dict(zip(names, values, strict=True)))
 
     torch.utils._pytree.register_pytree_node(ExtractorOutput, _flatten_output, _unflatten_output)

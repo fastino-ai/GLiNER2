@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import sys
 
-
 before = json.load(open(sys.argv[1]))
 after = json.load(open(sys.argv[2]))
 expected_removed = set(sys.argv[3:])

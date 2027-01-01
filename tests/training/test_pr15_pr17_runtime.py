@@ -98,7 +98,7 @@ def test_vectorized_pack_preserves_row_major_order_and_offsets():
     packed = candidates.pack()
     assert packed.batch_indices.tolist() == [0, 0, 1, 1, 1, 1, 1]
     assert packed.query_indices.tolist() == [0, 0, 0, 0, 1, 1, 1]
-    assert list(zip(packed.starts.tolist(), packed.ends.tolist())) == [
+    assert list(zip(packed.starts.tolist(), packed.ends.tolist(), strict=True)) == [
         (0, 2), (2, 4), (0, 1), (1, 4), (0, 2), (2, 4), (4, 5)
     ]
     assert packed.offsets.tolist() == [0, 2, 2, 4, 7]

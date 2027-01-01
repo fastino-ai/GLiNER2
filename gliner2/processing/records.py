@@ -21,9 +21,10 @@ The central operational point: record *count* is never predicted directly. It is
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any
 
 # Task types supported by the boundary record decoder. Sparse relation decoding
 # is a separate deferred surface, so relation groups must not be compiled into
@@ -55,7 +56,7 @@ class FieldCardinality(str, Enum):
         return self in (FieldCardinality.OPTIONAL_ONE, FieldCardinality.ZERO_OR_MORE)
 
 
-def _default_cardinality(dtype: Optional[str], is_anchor: bool) -> FieldCardinality:
+def _default_cardinality(dtype: str | None, is_anchor: bool) -> FieldCardinality:
     if is_anchor:
         return FieldCardinality.REQUIRED_ONE
     if dtype == "str":
@@ -95,8 +96,8 @@ class RecordSpec:
     task_name: str
     task_type: str
     mode: str
-    fields: Tuple[RecordFieldSpec, ...]
-    anchor_query_id: Optional[int] = None
+    fields: tuple[RecordFieldSpec, ...]
+    anchor_query_id: int | None = None
     occurrence_policy: str = "latent_all"
 
     def __post_init__(self) -> None:
@@ -125,10 +126,10 @@ class RecordSpec:
                 )
 
     @property
-    def field_query_ids(self) -> Tuple[int, ...]:
+    def field_query_ids(self) -> tuple[int, ...]:
         return tuple(f.query_id for f in self.fields)
 
-    def field_for_query(self, query_id: int) -> Optional[RecordFieldSpec]:
+    def field_for_query(self, query_id: int) -> RecordFieldSpec | None:
         for f in self.fields:
             if f.query_id == query_id:
                 return f
@@ -140,10 +141,10 @@ class RecordSpec:
 # =============================================================================
 
 def normalize_record_metadata(
-    raw: Optional[Mapping[str, Any]],
+    raw: Mapping[str, Any] | None,
     *,
-    field_dtypes: Optional[Mapping[str, Mapping[str, str]]] = None,
-) -> Dict[str, Dict[str, Any]]:
+    field_dtypes: Mapping[str, Mapping[str, str]] | None = None,
+) -> dict[str, dict[str, Any]]:
     """Validate and canonicalize a schema ``record_metadata`` mapping.
 
     ``raw`` maps a record/task name to a config with keys ``mode``, optional
@@ -158,7 +159,7 @@ def normalize_record_metadata(
     if not raw:
         return {}
     field_dtypes = field_dtypes or {}
-    out: Dict[str, Dict[str, Any]] = {}
+    out: dict[str, dict[str, Any]] = {}
     for name, cfg in raw.items():
         if not isinstance(cfg, Mapping):
             raise ValueError(f"record_metadata[{name!r}] must be a mapping")
@@ -187,7 +188,7 @@ def normalize_record_metadata(
             )
         dtypes = field_dtypes.get(name, {})
         fields_cfg_in = cfg.get("fields", {}) or {}
-        fields_cfg_out: Dict[str, Dict[str, Any]] = {}
+        fields_cfg_out: dict[str, dict[str, Any]] = {}
         for fname, fcfg in fields_cfg_in.items():
             fcfg = fcfg or {}
             is_anchor = bool(anchor) and fname == anchor
@@ -219,9 +220,9 @@ def normalize_record_metadata(
 def compile_record_specs(
     *,
     query_layout,
-    record_metadata: Optional[Mapping[str, Any]],
-    field_dtypes: Optional[Mapping[str, Mapping[str, str]]] = None,
-) -> Dict[int, RecordSpec]:
+    record_metadata: Mapping[str, Any] | None,
+    field_dtypes: Mapping[str, Mapping[str, str]] | None = None,
+) -> dict[int, RecordSpec]:
     """Compile ``record_metadata`` into ``RecordSpec`` objects keyed by task_index.
 
     Only groups with an explicit mode are compiled; everything else is left to
@@ -234,9 +235,9 @@ def compile_record_specs(
         return {}
 
     # Group extractive queries by (task_index, task_name).
-    by_task: Dict[int, List[Any]] = {}
-    task_names: Dict[int, str] = {}
-    task_types: Dict[int, str] = {}
+    by_task: dict[int, list[Any]] = {}
+    task_names: dict[int, str] = {}
+    task_types: dict[int, str] = {}
     for q in query_layout.queries:
         if not q.extractive:
             continue
@@ -244,7 +245,7 @@ def compile_record_specs(
         task_names[q.task_index] = q.task_name
         task_types[q.task_index] = q.task_type
 
-    specs: Dict[int, RecordSpec] = {}
+    specs: dict[int, RecordSpec] = {}
     for task_index, queries in by_task.items():
         name = task_names[task_index]
         if task_types[task_index] not in RECORD_TASK_TYPES:
@@ -256,8 +257,8 @@ def compile_record_specs(
         mode = cfg["mode"]
         anchor_name = cfg.get("anchor")
         fields_cfg = cfg.get("fields", {})
-        fields: List[RecordFieldSpec] = []
-        anchor_query_id: Optional[int] = None
+        fields: list[RecordFieldSpec] = []
+        anchor_query_id: int | None = None
         for q in queries:
             fcfg = fields_cfg.get(q.role_name, {})
             is_anchor = mode == "natural" and q.role_name == anchor_name

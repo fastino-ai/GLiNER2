@@ -8,8 +8,8 @@ so results are reproducible and dependency-free.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import List, Sequence, Tuple
 
 import torch
 import torch.nn.functional as F
@@ -19,7 +19,7 @@ from gliner2.models.boundary.constants import MASK_LOGIT
 _INF = float("inf")
 
 
-def linear_sum_assignment(cost_matrix: torch.Tensor) -> Tuple[torch.LongTensor, torch.LongTensor]:
+def linear_sum_assignment(cost_matrix: torch.Tensor) -> tuple[torch.LongTensor, torch.LongTensor]:
     """Minimum-cost assignment (Hungarian algorithm).
 
     Args:
@@ -59,7 +59,7 @@ def linear_sum_assignment(cost_matrix: torch.Tensor) -> Tuple[torch.LongTensor, 
         epsilon = torch.finfo(torch.float64).eps * scale
         tie = torch.arange(r * c, dtype=torch.float64).reshape(r, c).numpy()
         rows, cols = scipy_assignment(array + epsilon * tie)
-        pairs = sorted(zip(rows.tolist(), cols.tolist()))
+        pairs = sorted(zip(rows.tolist(), cols.tolist(), strict=True))
         return (
             torch.tensor([row for row, _ in pairs], dtype=torch.long),
             torch.tensor([col for _, col in pairs], dtype=torch.long),
@@ -112,18 +112,18 @@ def linear_sum_assignment(cost_matrix: torch.Tensor) -> Tuple[torch.LongTensor, 
             if j0 == 0:
                 break
 
-    rows: List[int] = []
-    cols: List[int] = []
+    rows: list[int] = []
+    cols: list[int] = []
     for j in range(1, m + 1):
         if p[j] != 0:
             rows.append(p[j] - 1)
             cols.append(j - 1)
-    pairs = sorted(zip(rows, cols))
+    pairs = sorted(zip(rows, cols, strict=True))
     row_ind = [a for a, _ in pairs]
     col_ind = [b for _, b in pairs]
     if transposed:
         # Undo transpose: swap roles and re-sort by row.
-        pairs = sorted(zip(col_ind, row_ind))
+        pairs = sorted(zip(col_ind, row_ind, strict=True))
         row_ind = [a for a, _ in pairs]
         col_ind = [b for _, b in pairs]
     return torch.tensor(row_ind, dtype=torch.long), torch.tensor(col_ind, dtype=torch.long)

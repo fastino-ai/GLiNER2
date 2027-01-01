@@ -10,9 +10,8 @@ Run:
 """
 
 from gliner2.model import Extractor, ExtractorConfig
-from gliner2.training.trainer import ExtractorCollator, ExtractorDataset
 from gliner2.training.data import InputExample
-
+from gliner2.training.trainer import ExtractorCollator, ExtractorDataset
 
 SHORT_TEXT = "Apple CEO Tim Cook announced the iPhone 15 launch in Cupertino on September 12."
 LONG_TEXT  = SHORT_TEXT * 50   # ~700 tokens

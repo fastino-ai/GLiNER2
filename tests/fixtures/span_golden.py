@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 import torch
 
@@ -20,7 +20,7 @@ from gliner2.training.trainer import ExtractorCollator
 GOLDEN_DIR = Path(__file__).parent / "compat" / "span_golden"
 
 
-def golden_multitask_examples() -> List[InputExample]:
+def golden_multitask_examples() -> list[InputExample]:
     """Fixed multi-task examples exercising entities, classification, structure."""
     from gliner2.training.data import Classification, Structure
 
@@ -52,7 +52,7 @@ def _training_batch(model):
     return collator(dataset)
 
 
-def compute_span_signature(model) -> Dict[str, Any]:
+def compute_span_signature(model) -> dict[str, Any]:
     """Return a deterministic signature dict for the given span model."""
     model.eval()
 
@@ -73,7 +73,7 @@ def compute_span_signature(model) -> Dict[str, Any]:
     }
 
     # 3. Formatted extraction output on fixed texts/schema.
-    from tests.fixtures.synthetic_examples import span_golden_texts, span_golden_schema
+    from tests.fixtures.synthetic_examples import span_golden_schema, span_golden_texts
 
     texts = span_golden_texts()
     schema = span_golden_schema()
@@ -88,7 +88,7 @@ def compute_span_signature(model) -> Dict[str, Any]:
     }
 
 
-def _tensorize_losses(losses: Dict[str, float]) -> torch.Tensor:
+def _tensorize_losses(losses: dict[str, float]) -> torch.Tensor:
     return torch.tensor(
         [
             losses["total_loss"],
@@ -101,7 +101,7 @@ def _tensorize_losses(losses: Dict[str, float]) -> torch.Tensor:
     )
 
 
-def save_golden(signature: Dict[str, Any]) -> None:
+def save_golden(signature: dict[str, Any]) -> None:
     GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
     (GOLDEN_DIR / "state_keys.json").write_text(
         json.dumps(signature["state_keys"], indent=2)
@@ -112,7 +112,7 @@ def save_golden(signature: Dict[str, Any]) -> None:
     )
 
 
-def load_golden() -> Dict[str, Any]:
+def load_golden() -> dict[str, Any]:
     return {
         "state_keys": json.loads((GOLDEN_DIR / "state_keys.json").read_text()),
         "losses": json.loads((GOLDEN_DIR / "losses.json").read_text()),
@@ -121,7 +121,7 @@ def load_golden() -> Dict[str, Any]:
 
 
 def assert_signature_matches(
-    current: Dict[str, Any], golden: Dict[str, Any], rtol: float = 1e-4, atol: float = 1e-3
+    current: dict[str, Any], golden: dict[str, Any], rtol: float = 1e-4, atol: float = 1e-3
 ) -> None:
     """Assert a computed signature reproduces the frozen golden.
 
@@ -160,5 +160,5 @@ def _formatted_close(a: Any, b: Any, atol: float) -> bool:
     if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
         if len(a) != len(b):
             return False
-        return all(_formatted_close(x, y, atol) for x, y in zip(a, b))
+        return all(_formatted_close(x, y, atol) for x, y in zip(a, b, strict=True))
     return a == b

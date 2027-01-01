@@ -6,7 +6,7 @@ from JSON or dictionary inputs. Every model forbids unknown keys, so a
 misspelled or unsupported option raises instead of being dropped.
 """
 
-from typing import Dict, List, Literal, Optional, Tuple, Union
+from typing import Literal
 
 from pydantic import (
     BaseModel,
@@ -36,19 +36,17 @@ class FieldInput(_StrictInput):
     """
     name: str = Field(..., min_length=1, description="Field name")
     dtype: Literal["str", "list"] = Field(default="list", description="Data type")
-    choices: Optional[List[str]] = Field(default=None, description="Valid choices")
-    description: Optional[str] = Field(default=None, description="Field description")
-    threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
-    cardinality: Optional[
-        Literal["optional_one", "required_one", "zero_or_more", "one_or_more"]
-    ] = Field(default=None, description="Record field cardinality")
+    choices: list[str] | None = Field(default=None, description="Valid choices")
+    description: str | None = Field(default=None, description="Field description")
+    threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    cardinality: Literal["optional_one", "required_one", "zero_or_more", "one_or_more"] | None = Field(default=None, description="Record field cardinality")
     exclusive: bool = Field(
         default=False, description="A mention bound here cannot bind elsewhere"
     )
 
     @field_validator('choices')
     @classmethod
-    def validate_choices(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+    def validate_choices(cls, v: list[str] | None) -> list[str] | None:
         """Ensure choices list is not empty if provided."""
         if v is not None and len(v) == 0:
             raise ValueError("choices must contain at least one option")
@@ -64,14 +62,12 @@ class StructureInput(_StrictInput):
         anchor: Anchor field name (required when mode == 'natural')
         occurrence_policy: How repeated surfaces are handled during training
     """
-    fields: List[FieldInput] = Field(..., min_length=1, description="List of fields")
-    mode: Optional[Literal["natural", "latent", "anchorless"]] = Field(
+    fields: list[FieldInput] = Field(..., min_length=1, description="List of fields")
+    mode: Literal["natural", "latent", "anchorless"] | None = Field(
         default=None, description="Record formation mode"
     )
-    anchor: Optional[str] = Field(default=None, description="Anchor field name")
-    occurrence_policy: Optional[
-        Literal["all", "first", "error_on_ambiguous", "latent_all"]
-    ] = Field(default=None, description="Repeated-surface handling")
+    anchor: str | None = Field(default=None, description="Anchor field name")
+    occurrence_policy: Literal["all", "first", "error_on_ambiguous", "latent_all"] | None = Field(default=None, description="Repeated-surface handling")
 
     @model_validator(mode='after')
     def validate_record_mode(self) -> 'StructureInput':
@@ -101,21 +97,21 @@ class ClassificationInput(_StrictInput):
         examples: Few-shot ``(input, label)`` pairs rendered into the prompt
     """
     task: str = Field(..., min_length=1, description="Task name")
-    labels: Union[List[str], Dict[str, str]] = Field(
+    labels: list[str] | dict[str, str] = Field(
         ..., min_length=2, description="Classification labels"
     )
     multi_label: bool = Field(default=False, description="Multi-label classification")
     cls_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
-    top_k: Optional[int] = Field(default=None, ge=1)
-    class_act: Optional[Literal["auto", "sigmoid", "softmax"]] = None
-    prompt: Optional[str] = None
-    examples: Optional[List[Tuple[str, str]]] = None
+    top_k: int | None = Field(default=None, ge=1)
+    class_act: Literal["auto", "sigmoid", "softmax"] | None = None
+    prompt: str | None = None
+    examples: list[tuple[str, str]] | None = None
 
     @field_validator('labels')
     @classmethod
     def validate_labels(
-        cls, v: Union[List[str], Dict[str, str]]
-    ) -> Union[List[str], Dict[str, str]]:
+        cls, v: list[str] | dict[str, str]
+    ) -> list[str] | dict[str, str]:
         """Ensure labels are unique and non-empty."""
         names = list(v)
         if len(names) != len(set(names)):
@@ -133,9 +129,9 @@ class EntityInput(_StrictInput):
         dtype: 'list' for every mention, 'str' for the best one
         threshold: Optional per-entity extraction threshold in [0, 1]
     """
-    description: Optional[str] = None
-    dtype: Optional[Literal["str", "list"]] = None
-    threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    description: str | None = None
+    dtype: Literal["str", "list"] | None = None
+    threshold: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class RelationInput(_StrictInput):
@@ -145,8 +141,8 @@ class RelationInput(_StrictInput):
         description: Optional description rendered into the prompt
         threshold: Optional per-relation extraction threshold in [0, 1]
     """
-    description: Optional[str] = None
-    threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    description: str | None = None
+    threshold: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class AttributeGroupInput(_StrictInput):
@@ -159,10 +155,10 @@ class AttributeGroupInput(_StrictInput):
         applies_to: Optional entity types to which this group applies
         qualify_labels: Prefix model-facing values with the group name
     """
-    labels: List[str] = Field(..., min_length=1)
+    labels: list[str] = Field(..., min_length=1)
     multi_label: bool = False
     threshold: float = Field(default=0.5, ge=0.0, le=1.0)
-    applies_to: Optional[List[str]] = None
+    applies_to: list[str] | None = None
     qualify_labels: bool = False
 
 
@@ -176,23 +172,23 @@ class SchemaInput(_StrictInput):
         relations: List of relation types, or a mapping of type to description or config
         entity_attributes: Attribute groups decoded on extracted entity spans
     """
-    entities: Optional[Union[List[str], Dict[str, Union[str, EntityInput]]]] = Field(
+    entities: list[str] | dict[str, str | EntityInput] | None = Field(
         default=None,
         description="Entity types"
     )
-    structures: Optional[Dict[str, StructureInput]] = Field(
+    structures: dict[str, StructureInput] | None = Field(
         default=None,
         description="Structure definitions"
     )
-    classifications: Optional[List[ClassificationInput]] = Field(
+    classifications: list[ClassificationInput] | None = Field(
         default=None,
         description="Classification tasks"
     )
-    relations: Optional[Union[List[str], Dict[str, Union[str, RelationInput]]]] = Field(
+    relations: list[str] | dict[str, str | RelationInput] | None = Field(
         default=None,
         description="Relation types"
     )
-    entity_attributes: Optional[Dict[str, AttributeGroupInput]] = Field(
+    entity_attributes: dict[str, AttributeGroupInput] | None = Field(
         default=None,
         description="Entity attribute groups"
     )
@@ -201,9 +197,9 @@ class SchemaInput(_StrictInput):
     @classmethod
     def validate_named_types(
             cls,
-            v: Optional[Union[List[str], Dict[str, object]]],
+            v: list[str] | dict[str, object] | None,
             info: ValidationInfo,
-    ) -> Optional[Union[List[str], Dict[str, object]]]:
+    ) -> list[str] | dict[str, object] | None:
         """Validate entity and relation name collections."""
         if v is None:
             return v
@@ -222,8 +218,8 @@ class SchemaInput(_StrictInput):
     @classmethod
     def validate_structures(
             cls,
-            v: Optional[Dict[str, StructureInput]]
-    ) -> Optional[Dict[str, StructureInput]]:
+            v: dict[str, StructureInput] | None
+    ) -> dict[str, StructureInput] | None:
         """Validate structures format."""
         if v is None:
             return v
@@ -239,8 +235,8 @@ class SchemaInput(_StrictInput):
     @classmethod
     def validate_classifications(
             cls,
-            v: Optional[List[ClassificationInput]]
-    ) -> Optional[List[ClassificationInput]]:
+            v: list[ClassificationInput] | None
+    ) -> list[ClassificationInput] | None:
         """Validate classifications format."""
         if v is None:
             return v

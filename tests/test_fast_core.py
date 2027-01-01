@@ -13,7 +13,6 @@ from gliner2.inference.candidate_decoder import finalize_spans
 from gliner2.inference.overlap import resolve_overlaps
 from gliner2.processing.word_splitter import CharLevelSplitter, WhitespaceTokenSplitter
 
-
 SAMPLE_STRINGS = [
     "",
     "   \t\n\r\u00a0 ",
@@ -35,7 +34,7 @@ def test_cpp_whitespace_splitter_matches_python_regex(lower):
     for text in SAMPLE_STRINGS:
         py_out = list(splitter._iter_python(text, lower=lower))
         cpp_t, cpp_s, cpp_e = FAST_CORE.split_whitespace(text, lower)
-        assert list(zip(cpp_t, cpp_s, cpp_e)) == py_out, f"Mismatch on {text!r}"
+        assert list(zip(cpp_t, cpp_s, cpp_e, strict=True)) == py_out, f"Mismatch on {text!r}"
 
 
 @pytest.mark.skipif(FAST_CORE is None, reason="C++ fast_core not compiled")
@@ -45,7 +44,7 @@ def test_cpp_char_splitter_matches_python_regex(lower):
     for text in SAMPLE_STRINGS:
         py_out = list(splitter._iter_python(text, lower=lower))
         cpp_t, cpp_s, cpp_e = FAST_CORE.split_char(text, lower)
-        assert list(zip(cpp_t, cpp_s, cpp_e)) == py_out, f"Mismatch on {text!r}"
+        assert list(zip(cpp_t, cpp_s, cpp_e, strict=True)) == py_out, f"Mismatch on {text!r}"
 
 
 def test_overlap_flat_predecessor_dp_and_cpp_match_reference():
@@ -111,12 +110,12 @@ def test_cpp_greedy_nms_and_find_spans_2d_and_pack():
         s_idx, w_idx = torch.where(scores >= 0.6)
         py_hits = [
             (int(a), int(a + b + 1), float(scores[a, b].item()))
-            for a, b in zip(s_idx.tolist(), w_idx.tolist())
+            for a, b in zip(s_idx.tolist(), w_idx.tolist(), strict=True)
             if int(a + b + 1) <= 128
         ]
         cs, ce, csc = FAST_CORE.find_spans_2d(scores.numpy(), 0.6, 128)
         assert len(py_hits) == len(cs)
-        for (ps, pe, psc), (qs, qe, qsc) in zip(py_hits, zip(cs, ce, csc)):
+        for (ps, pe, psc), (qs, qe, qsc) in zip(py_hits, zip(cs, ce, csc, strict=True), strict=True):
             assert ps == qs and pe == qe and abs(psc - qsc) < 1e-6
 
     ids = np.zeros((3, 5), dtype=np.int64)

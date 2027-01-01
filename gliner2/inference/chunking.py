@@ -8,8 +8,9 @@ merge duplicate predictions produced by overlapping chunks.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 
 from gliner2.inference.overlap import normalize_overlap_policy, resolve_overlaps
 from gliner2.processing.word_splitter import resolve_word_splitter
@@ -29,7 +30,7 @@ class TextChunk:
 def iter_word_offsets(
     text: str,
     word_splitter=None,
-) -> Iterable[Tuple[str, int, int]]:
+) -> Iterable[tuple[str, int, int]]:
     """Yield word tokens and character offsets using the active splitter.
 
     ``word_splitter`` may be a built-in name, a callable, or omitted to use
@@ -45,7 +46,7 @@ def split_text_into_chunks(
     chunk_size: int = 384,
     chunk_overlap: int = 64,
     word_splitter=None,
-) -> List[TextChunk]:
+) -> list[TextChunk]:
     """Split text into overlapping word windows.
 
     Args:
@@ -65,7 +66,7 @@ def split_text_into_chunks(
     if not tokens:
         return [TextChunk(text=text, start_char=0, end_char=len(text), start_word=0, end_word=0)]
 
-    chunks: List[TextChunk] = []
+    chunks: list[TextChunk] = []
     step = chunk_size - chunk_overlap
     start_word = 0
 
@@ -110,13 +111,13 @@ def remap_result_spans(result: Any, original_text: str, chunk: TextChunk) -> Any
 
 def merge_chunk_results(
     original_text: str,
-    chunks: List[TextChunk],
-    chunk_results: List[Dict[str, Any]],
+    chunks: list[TextChunk],
+    chunk_results: list[dict[str, Any]],
     include_confidence: bool = False,
     include_spans: bool = False,
-    scalar_entity_labels: Optional[Iterable[str]] = None,
-    overlap_policy: Optional[str] = None,
-) -> Dict[str, Any]:
+    scalar_entity_labels: Iterable[str] | None = None,
+    overlap_policy: str | None = None,
+) -> dict[str, Any]:
     """Merge formatted extraction results from one document's chunks.
 
     ``scalar_entity_labels`` names entity types declared with a non-list dtype;
@@ -130,18 +131,18 @@ def merge_chunk_results(
     scalar_labels = set(scalar_entity_labels or ())
     remapped_results = [
         remap_result_spans(result, original_text, chunk)
-        for chunk, result in zip(chunks, chunk_results)
+        for chunk, result in zip(chunks, chunk_results, strict=True)
     ]
     merged = _merge_result_dicts(remapped_results, scalar_labels, policy)
     return _strip_span_metadata(merged, include_confidence, include_spans)
 
 
 def _merge_result_dicts(
-    results: List[Dict[str, Any]],
-    scalar_entity_labels: Optional[set] = None,
+    results: list[dict[str, Any]],
+    scalar_entity_labels: set | None = None,
     overlap_policy: str = "disallow",
-) -> Dict[str, Any]:
-    merged: Dict[str, Any] = {}
+) -> dict[str, Any]:
+    merged: dict[str, Any] = {}
     keys = []
     seen = set()
     for result in results:
@@ -165,11 +166,11 @@ def _merge_result_dicts(
 
 
 def _merge_entity_maps(
-    values: List[Any],
+    values: list[Any],
     scalar_labels: set,
     overlap_policy: str,
-) -> Dict[str, Any]:
-    merged: Dict[str, Any] = {}
+) -> dict[str, Any]:
+    merged: dict[str, Any] = {}
     labels = []
     seen = set()
     for value in values:
@@ -181,7 +182,7 @@ def _merge_entity_maps(
                 labels.append(label)
 
     for label in labels:
-        items: List[Any] = []
+        items: list[Any] = []
         for value in values:
             if isinstance(value, dict) and label in value:
                 items.extend(_as_list(value[label]))
@@ -196,8 +197,8 @@ def _merge_entity_maps(
     return merged
 
 
-def _merge_relation_maps(values: List[Any]) -> Dict[str, List[Any]]:
-    merged: Dict[str, List[Any]] = {}
+def _merge_relation_maps(values: list[Any]) -> dict[str, list[Any]]:
+    merged: dict[str, list[Any]] = {}
     labels = []
     seen = set()
     for value in values:
@@ -209,7 +210,7 @@ def _merge_relation_maps(values: List[Any]) -> Dict[str, List[Any]]:
                 labels.append(label)
 
     for label in labels:
-        items: List[Any] = []
+        items: list[Any] = []
         for value in values:
             if isinstance(value, dict) and label in value:
                 items.extend(_as_list(value[label]))
@@ -218,7 +219,7 @@ def _merge_relation_maps(values: List[Any]) -> Dict[str, List[Any]]:
     return merged
 
 
-def _merge_values(values: List[Any], overlap_policy: str = "disallow") -> Any:
+def _merge_values(values: list[Any], overlap_policy: str = "disallow") -> Any:
     non_empty = [value for value in values if value not in (None, {}, [])]
     if not non_empty:
         return values[0] if values else None
@@ -231,7 +232,7 @@ def _merge_values(values: List[Any], overlap_policy: str = "disallow") -> Any:
         return max(non_empty, key=lambda value: (counts[value], -non_empty.index(value)))
 
     if all(isinstance(value, list) for value in non_empty):
-        items: List[Any] = []
+        items: list[Any] = []
         for value in non_empty:
             items.extend(value)
         return _dedupe_items(items, overlap_policy=overlap_policy)
@@ -243,10 +244,10 @@ def _merge_values(values: List[Any], overlap_policy: str = "disallow") -> Any:
 
 
 def _merge_nested_dicts(
-    values: List[Dict[str, Any]],
+    values: list[dict[str, Any]],
     overlap_policy: str = "disallow",
-) -> Dict[str, Any]:
-    merged: Dict[str, Any] = {}
+) -> dict[str, Any]:
+    merged: dict[str, Any] = {}
     keys = []
     seen = set()
     for value in values:
@@ -264,13 +265,13 @@ def _merge_nested_dicts(
 
 
 def _dedupe_items(
-    items: List[Any],
-    overlap_policy: Optional[str] = None,
-) -> List[Any]:
+    items: list[Any],
+    overlap_policy: str | None = None,
+) -> list[Any]:
     span_items = [item for item in items if _is_span_dict(item)]
     other_items = [item for item in items if not _is_span_dict(item)]
 
-    deduped: List[Any] = []
+    deduped: list[Any] = []
     if span_items:
         selected = resolve_overlaps(
             span_items,
@@ -293,8 +294,8 @@ def _dedupe_items(
     # deduplicated on a confidence-insensitive canonical key so that the same
     # prediction seen in two overlapping chunks with slightly different scores is
     # collapsed. When a duplicate is found, the higher-confidence one is kept.
-    seen_other: Dict[str, int] = {}
-    other_deduped: List[Any] = []
+    seen_other: dict[str, int] = {}
+    other_deduped: list[Any] = []
     for item in other_items:
         key = _canonical_key(item)
         if key not in seen_other:
@@ -325,7 +326,7 @@ def _strip_span_metadata(value: Any, include_confidence: bool, include_spans: bo
             extras = {k: v for k, v in value.items() if k not in _SPAN_RESERVED}
             if not include_confidence and not include_spans and not extras:
                 return value.get("text", "")
-            stripped: Dict[str, Any] = {"text": value.get("text", "")}
+            stripped: dict[str, Any] = {"text": value.get("text", "")}
             if include_confidence and "confidence" in value:
                 stripped["confidence"] = value["confidence"]
             if include_spans:
@@ -355,7 +356,7 @@ def _strip_span_metadata(value: Any, include_confidence: bool, include_spans: bo
     return value
 
 
-def _as_list(value: Any) -> List[Any]:
+def _as_list(value: Any) -> list[Any]:
     if value is None:
         return []
     if isinstance(value, list):
@@ -378,11 +379,11 @@ def _is_classification_dict(value: Any) -> bool:
     return isinstance(value, dict) and "label" in value and "confidence" in value
 
 
-def _span_key(item: Dict[str, Any]) -> Tuple[str, int, int]:
+def _span_key(item: dict[str, Any]) -> tuple[str, int, int]:
     return (str(item.get("text", "")).lower(), int(item["start"]), int(item["end"]))
 
 
-def _spans_overlap(left: Dict[str, Any], right: Dict[str, Any]) -> bool:
+def _spans_overlap(left: dict[str, Any], right: dict[str, Any]) -> bool:
     return not (left["end"] <= right["start"] or left["start"] >= right["end"])
 
 

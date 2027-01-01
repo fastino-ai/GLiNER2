@@ -135,7 +135,7 @@ class TestKioxFamilyContainmentFilter:
     def _mention_pairs(batch):
         pairs = batch.targets.mention_pairs[0, 0]
         mask = batch.targets.mention_mask[0, 0]
-        return {tuple(int(x) for x in p) for p, m in zip(pairs, mask) if m}
+        return {tuple(int(x) for x in p) for p, m in zip(pairs, mask, strict=True) if m}
 
     def test_default_filters_phantom_sub_span_matches(self, tiny_tokenizer):
         processor = _processor(tiny_tokenizer)
@@ -219,7 +219,7 @@ class TestKioxFamilyContainmentFilter:
 
         def _pairs_for(role):
             qid = role_to_qid[role]
-            return {tuple(int(x) for x in p) for p, m in zip(pairs[qid], mask[qid]) if m}
+            return {tuple(int(x) for x in p) for p, m in zip(pairs[qid], mask[qid], strict=True) if m}
 
         # "display" only ever searched "Kiox 300": one clean match, nothing
         # to filter against within its own query.
