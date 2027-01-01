@@ -500,12 +500,12 @@ static inline float fp16_to_fp32(uint16_t h) noexcept {
                 --exp;
             }
             mant &= 0x03FFu;
-            bits = sign | ((exp + (127 - 15)) << 23) | (mant << 13);
+            bits = sign | ((exp + (127u - 15u)) << 23) | (mant << 13);
         }
     } else if (exp == 31) {
         bits = sign | 0x7F800000u | (mant << 13);
     } else {
-        bits = sign | ((exp + (127 - 15)) << 23) | (mant << 13);
+        bits = sign | ((exp + (127u - 15u)) << 23) | (mant << 13);
     }
     float f;
     std::memcpy(&f, &bits, sizeof(float));
@@ -518,7 +518,7 @@ static PyObject* py_find_spans_2d(PyObject*, PyObject* args) {
     Py_ssize_t text_len = 0;
     if (!PyArg_ParseTuple(args, "Odn", &obj, &threshold_d, &text_len)) return nullptr;
 
-    Py_buffer buf;
+    Py_buffer buf{};
     if (PyObject_GetBuffer(obj, &buf, PyBUF_ND | PyBUF_STRIDES | PyBUF_FORMAT) < 0) {
         return nullptr;
     }
@@ -598,20 +598,22 @@ static PyObject* py_find_spans_2d(PyObject*, PyObject* args) {
 
     PyBuffer_Release(&buf);
 
-    Py_ssize_t count = static_cast<Py_ssize_t>(out_starts.size());
-    PyObject* py_starts = PyList_New(count);
-    PyObject* py_ends = PyList_New(count);
-    PyObject* py_scores = PyList_New(count);
+    size_t count = out_starts.size();
+    Py_ssize_t py_count = static_cast<Py_ssize_t>(count);
+    PyObject* py_starts = PyList_New(py_count);
+    PyObject* py_ends = PyList_New(py_count);
+    PyObject* py_scores = PyList_New(py_count);
     if (!py_starts || !py_ends || !py_scores) {
         Py_XDECREF(py_starts);
         Py_XDECREF(py_ends);
         Py_XDECREF(py_scores);
         return nullptr;
     }
-    for (Py_ssize_t k = 0; k < count; ++k) {
-        PyList_SET_ITEM(py_starts, k, PyLong_FromLongLong(out_starts[k]));
-        PyList_SET_ITEM(py_ends, k, PyLong_FromLongLong(out_ends[k]));
-        PyList_SET_ITEM(py_scores, k, PyFloat_FromDouble(static_cast<double>(out_scores[k])));
+    for (size_t k = 0; k < count; ++k) {
+        Py_ssize_t idx = static_cast<Py_ssize_t>(k);
+        PyList_SET_ITEM(py_starts, idx, PyLong_FromLongLong(out_starts[k]));
+        PyList_SET_ITEM(py_ends, idx, PyLong_FromLongLong(out_ends[k]));
+        PyList_SET_ITEM(py_scores, idx, PyFloat_FromDouble(static_cast<double>(out_scores[k])));
     }
 
     PyObject* res = PyTuple_New(3);
@@ -735,20 +737,20 @@ static PyObject* py_resolve_overlaps_flat(PyObject*, PyObject* args) {
     struct DpNode {
         double score;
         int64_t count;
-        int64_t item_idx;   // -1 if empty / skipped
-        int64_t prev_node;  // index in dp_nodes
+        int64_t item_idx;  // -1 if empty / skipped
+        size_t prev_node;  // index in nodes (0 = empty root)
     };
     std::vector<DpNode> nodes;
     nodes.reserve(m + 2);
-    nodes.push_back({0.0, 0, -1, -1});  // node 0 = empty set
+    nodes.push_back({0.0, 0, -1, 0});  // node 0 = empty set
 
-    std::vector<int64_t> best(m + 1, 0);
+    std::vector<size_t> best(m + 1, 0);
 
-    auto collect_sorted = [&](int64_t node_id, int64_t extra_item,
+    auto collect_sorted = [&](size_t node_id, int64_t extra_item,
                               std::vector<size_t>& out) {
         out.clear();
         if (extra_item >= 0) out.push_back(static_cast<size_t>(extra_item));
-        int64_t cur = node_id;
+        size_t cur = node_id;
         while (cur > 0) {
             if (nodes[cur].item_idx >= 0) {
                 out.push_back(static_cast<size_t>(nodes[cur].item_idx));
@@ -764,9 +766,9 @@ static PyObject* py_resolve_overlaps_flat(PyObject*, PyObject* args) {
     for (size_t i = 0; i < m; ++i) {
         auto it = std::upper_bound(ends.begin(), ends.begin() + static_cast<ptrdiff_t>(i),
                                    distinct[i].start);
-        int64_t pred = static_cast<int64_t>(it - ends.begin()) - 1;
-        int64_t prev_best_node = best[static_cast<size_t>(pred + 1)];
-        int64_t without_node = best[i];
+        size_t pred_pos = static_cast<size_t>(it - ends.begin());
+        size_t prev_best_node = best[pred_pos];
+        size_t without_node = best[i];
 
         double with_score = nodes[prev_best_node].score + distinct[i].score;
         int64_t with_count = nodes[prev_best_node].count + 1;
@@ -804,7 +806,7 @@ static PyObject* py_resolve_overlaps_flat(PyObject*, PyObject* args) {
         }
 
         if (take_with) {
-            int64_t new_id = static_cast<int64_t>(nodes.size());
+            size_t new_id = nodes.size();
             nodes.push_back({with_score, with_count, static_cast<int64_t>(i), prev_best_node});
             best[i + 1] = new_id;
         } else {
@@ -871,7 +873,7 @@ static PyObject* py_pack_int64_2d(PyObject*, PyObject* args) {
     PyObject* mask_obj = Py_None;
     if (!PyArg_ParseTuple(args, "OO|O", &rows_obj, &ids_obj, &mask_obj)) return nullptr;
 
-    Py_buffer ids_buf;
+    Py_buffer ids_buf{};
     if (PyObject_GetBuffer(ids_obj, &ids_buf, PyBUF_WRITABLE | PyBUF_ND | PyBUF_C_CONTIGUOUS) < 0) {
         return nullptr;
     }
@@ -881,7 +883,7 @@ static PyObject* py_pack_int64_2d(PyObject*, PyObject* args) {
         return nullptr;
     }
 
-    Py_buffer mask_buf;
+    Py_buffer mask_buf{};
     bool has_mask = (mask_obj != Py_None);
     if (has_mask) {
         if (PyObject_GetBuffer(mask_obj, &mask_buf, PyBUF_WRITABLE | PyBUF_ND | PyBUF_C_CONTIGUOUS) < 0) {
@@ -983,6 +985,10 @@ static struct PyModuleDef fastcoremodule = {
     "Optional C++17 acceleration core for GLiNER2 preprocessing and decoding.",
     -1,
     FastCoreMethods,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
 };
 
 }  // namespace
